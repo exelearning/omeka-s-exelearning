@@ -9,44 +9,57 @@ use PHPUnit\Framework\TestCase;
 /**
  * The editor serves its new-tab (fullscreen) preview only through its preview
  * Service Worker. The bootstrap used to replace navigator.serviceWorker.register
- * with a stub, which left that button dead (exelearning/exelearning issue 2773).
- * The editor handles a rejected registration by itself, so nothing loaded into
- * the editor document may override the registration.
+ * with a stub that resolved a fake registration, which left that button dead
+ * (exelearning/exelearning issue 2773). The bootstrap now lets preview-sw.js
+ * through to the real registration and rejects every other worker, and any
+ * worker at all in the anonymous export iframe (ADR-74-01).
  */
 class EditorBootstrapTemplateTest extends TestCase
 {
-    /**
-     * Both run inside the editor document: the template inlines its
-     * configuration script and injects the bridge script before </head>.
-     */
-    public function editorDocumentScriptProvider(): array
+    private static function source(string $relativePath): string
     {
-        return [
-            'bootstrap template' => ['view/exelearning/editor-bootstrap.phtml'],
-            'bridge script' => ['asset/js/omeka-exe-bridge.js'],
-        ];
+        $source = file_get_contents(dirname(__DIR__, 2) . '/' . $relativePath);
+        self::assertIsString($source);
+
+        return $source;
     }
 
-    /**
-     * @dataProvider editorDocumentScriptProvider
-     */
-    public function testEditorDocumentDoesNotOverrideServiceWorkerRegistration(string $path): void
+    public function testPreviewWorkerIsPassedToTheRealRegistration(): void
     {
-        $source = file_get_contents(dirname(__DIR__, 2) . '/' . $path);
+        $template = self::source('view/exelearning/editor-bootstrap.phtml');
 
-        $this->assertIsString($source);
-        // Assignment in dot or bracket notation, on the instance or the
-        // prototype; a comparison such as `register === undefined` is fine.
-        $this->assertDoesNotMatchRegularExpression(
-            '/(?:serviceWorker|ServiceWorkerContainer\s*\.\s*prototype)\s*'
-            . '(?:\.\s*register|\[\s*[\'"]register[\'"]\s*\])\s*=(?!=)/',
-            $source
+        $this->assertStringContainsString(
+            'var originalRegister = container.register.bind(container);',
+            $template
         );
-        // Redefinition of register, or of navigator.serviceWorker itself.
-        $this->assertDoesNotMatchRegularExpression(
-            '/defineProperty\s*\(\s*(?:(?:window\s*\.\s*)?navigator\s*,\s*[\'"]serviceWorker[\'"]'
-            . '|(?:navigator\s*\.\s*serviceWorker|ServiceWorkerContainer\s*\.\s*prototype)\s*,\s*[\'"]register[\'"])/',
-            $source
+        $this->assertMatchesRegularExpression(
+            '#if \(allowPreview && /\\\\/preview-sw\\\\\.js\$/\.test\(path\)\) \{\s*'
+            . 'return originalRegister\(scriptURL, options\);#',
+            $template
         );
+    }
+
+    public function testExportIframeAndOtherWorkersAreRejectedNotStubbed(): void
+    {
+        $template = self::source('view/exelearning/editor-bootstrap.phtml');
+
+        $this->assertStringContainsString('var allowPreview = !cfg.exportOnly;', $template);
+        $this->assertStringContainsString('return Promise.reject(new Error(', $template);
+        // A resolved fake registration is what disabled the fullscreen preview.
+        $this->assertStringNotContainsString('Promise.resolve({', $template);
+        $this->assertDoesNotMatchRegularExpression('/scope\s*:\s*""/', $template);
+    }
+
+    public function testRegistrationIsOverriddenOnlyOnceAndOnlyInTheBootstrap(): void
+    {
+        $assignment = '/(?:serviceWorker|container)\s*(?:\.\s*register|\[\s*["\']register["\']\s*\])\s*=(?!=)'
+            . '|defineProperty\s*\([^,]*,\s*["\']register["\']'
+            . '|ServiceWorkerContainer\s*\.\s*prototype/';
+
+        $template = self::source('view/exelearning/editor-bootstrap.phtml');
+        $this->assertSame(1, preg_match_all($assignment, $template));
+
+        $bridge = self::source('asset/js/omeka-exe-bridge.js');
+        $this->assertDoesNotMatchRegularExpression($assignment, $bridge);
     }
 }
