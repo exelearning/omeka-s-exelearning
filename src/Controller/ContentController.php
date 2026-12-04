@@ -16,6 +16,23 @@ use Laminas\Http\Response as HttpResponse;
  */
 class ContentController extends AbstractActionController
 {
+    /**
+     * Remote origins whose scripts package HTML may load: the players and
+     * export helpers that eXeLearning's own iDevices pull in at runtime (the
+     * YouTube IFrame API, the Vimeo player API, the EducaMadrid Mediateca
+     * player, and html2canvas/jspdf from jsDelivr). Every other script must
+     * ship inside the package.
+     */
+    private const SCRIPT_ORIGINS = [
+        'https://www.youtube.com',
+        'https://www.youtube-nocookie.com',
+        'https://youtu.be',
+        'https://s.ytimg.com',
+        'https://player.vimeo.com',
+        'https://mediateca.educa.madrid.org',
+        'https://cdn.jsdelivr.net',
+    ];
+
     /** @var string */
     protected $basePath;
 
@@ -182,8 +199,8 @@ class ContentController extends AbstractActionController
                 $frameSrc = "frame-src 'self' https:";
             } else {
                 $providers = 'https://www.youtube-nocookie.com https://player.vimeo.com '
-                    . 'https://www.dailymotion.com https://mediateca.educa.madrid.org';
-                $scriptSrc = "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+                    . 'https://www.dailymotion.com https://mediateca.educa.madrid.org https://www.youtube.com';
+                $scriptSrc = "script-src 'self' 'unsafe-inline' 'unsafe-eval' " . implode(' ', self::SCRIPT_ORIGINS);
                 $imgSrc = "img-src 'self' data: blob:";
                 $mediaSrc = "media-src 'self' data: blob:";
                 $frameSrc = "frame-src 'self' " . $providers;
