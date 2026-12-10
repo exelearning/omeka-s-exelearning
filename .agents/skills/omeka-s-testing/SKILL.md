@@ -1,119 +1,94 @@
 ---
+compatibility: Needs PHP 8.1+ and Composer; integration tests need a dedicated MySQL or MariaDB database (the test bootstrap drops its tables).
+description: Plan, write, and run tests for Omeka S modules and themes, including PHPUnit with Omeka\Test\DbTestCase or AbstractHttpControllerTestCase, stubbing Omeka and Laminas classes, the application/test database.ini, fixtures, PHP lint and coding standards, GitHub Actions for PHP, and Playwright browser checks. Use when adding, fixing or running tests for Omeka S code. Not for load testing or for testing non-Omeka PHP projects.
+license: MIT (complete terms in LICENSE.txt)
+metadata:
+    author: omeka-s-contrib
+    github-path: skills/omeka-s-testing
+    github-ref: refs/tags/v0.2.1
+    github-repo: https://github.com/omeka-s-contrib/omeka-s-skills
+    github-repo-id: "1491147774"
+    github-tree-sha: 8ae35d6f924a25e2895b9be4eab1507014e6e036
+    version: 0.2.1
 name: omeka-s-testing
-description: "Use when writing or fixing tests for this Omeka S module: the test/Stubs harness, when to add a stub versus a double, how to test controllers and Module event handlers without an Omeka runtime, and what the coverage gate measures."
 ---
+# Omeka S testing
 
-# Testing This Omeka S Module
-
-Compatibility: PHPUnit 9.6, PHP >= 7.4. Runs with no database, no web server and no Omeka installation.
-
+Choose the cheapest test that proves the change, and say honestly what was and was not run.
 
 ## When to use
 
-Before adding a test, changing `test/phpunit.xml`, adding anything to
-`test/Stubs/`, or diagnosing a coverage number that looks wrong.
+Adding or fixing behaviour in a module or theme, setting up CI, reproducing a bug, or verifying a deployment.
 
-## The core constraint
+## 1. Inspect first
 
-The suite runs with **no Omeka installation** — no database, no HTTP server, no
-Omeka autoloader. Every Omeka and Laminas class the production code touches must
-therefore either come from a real Composer package (`laminas-form`,
-`laminas-servicemanager`, `laminas-validator`, `laminas-stdlib` and their
-dependencies) or from a hand-written stub.
+- Existing setup: `test/phpunit.xml`, `phpunit.xml(.dist)`, `composer.json` (`require-dev`, `autoload-dev`), `Makefile` targets, `.github/workflows/*`.
+- PHP version: PHPUnit and PHP versions must match what the module supports (core 4.2 CI matrix: PHP 8.1 to 8.5). Do not upgrade PHPUnit major versions just to run tests; use the version the project locks.
+- Is a real Omeka S tree available (a checkout with `application/`, `vendor/`, a **dedicated** test database)? That decides the level below.
 
-`test/bootstrap.php` registers a small autoloader that maps `Omeka\*`,
-`Laminas\*` and `Doctrine\*` onto `test/Stubs/<path>.php`, plus one explicit
-branch for `ExeLearning\Module`, which lives at the repository root and is
-outside Composer's PSR-4 map.
+## 2. Pick the level
 
-## Stub or double?
+| Level | What it proves | Needs | Used by |
+|---|---|---|---|
+| A. Stubbed unit tests | Module logic, config shape, forms, listeners attached | PHP + Composer only; small stub classes for `Omeka\Module\AbstractModule`, `Messenger`, `Message`, Laminas interfaces | Community module template `ateeducacion/omeka-s-ModuleTemplate` (`test/Support/...`, `phpunit -c test/phpunit.xml`) |
+| B. Core-integrated tests | Behaviour against real services, API, Doctrine, ACL | Omeka S tree with the module under `modules/`, MySQL/MariaDB test DB | Core's own suite (`application/test`, `Omeka\Test\DbTestCase`, `Omeka\Test\AbstractHttpControllerTestCase`) |
+| C. Browser / E2E | Admin and public UI flows, JS | A running disposable instance, or the Playground; Playwright | Playground repo (`playwright.config.mjs`) |
 
-| | Put it in | Why |
-| --- | --- | --- |
-| A framework class the production code **type-hints or extends** | `test/Stubs/` | It must exist under its real FQCN or PHP cannot load the file at all |
-| A collaborator resolved **by service name** | `test/ExeLearningTest/Doubles/` | The container returns whatever you register; the real type is irrelevant |
-| Behaviour specific to one test | an anonymous class in the test | Keeps the blast radius at one method |
+Start at A for pure logic. Use B for anything touching the API, entities, permissions or controllers. Use C sparingly for flows only a browser can check.
 
-`ElpFileService` is the clearest example of the middle row: `Module` asks the
-container for `ElpFileService::class` as a *string key*, so `FakeElpFileService`
-needs no inheritance. Reserve real stubs for cases where PHP itself demands the
-type — `Module extends Omeka\Module\AbstractModule`, `handleConfigForm()`
-type-hints `Laminas\Mvc\Controller\AbstractController`.
+## 3. Level A: stubbed unit tests
 
-Keep stubs minimal and faithful. A stub that invents behaviour the real class
-does not have produces green tests and a broken module.
+- Keep stubs minimal and in `test/Support/` mirroring the real namespaces; load them in `test/bootstrap.php` before the module's `Module.php`.
+- Test: `getConfig()` returns the expected keys, `attachListeners()` attaches the expected identifiers/events, `handleConfigForm()` persists and normalises settings, `install/uninstall` side effects through stubbed services.
+- Stubs can drift from the real API. Re-check signatures against the target Omeka S version when it changes.
 
-## Testing protected methods
+## 4. Level B: core-integrated tests
 
-Subclass rather than reflect. `TestableModule` and `TestableStylesController`
-promote protected helpers to public `callX()` wrappers and inject collaborators
-the framework would otherwise supply. The subclass must not change behaviour —
-every wrapper forwards to its parent, and any override (like
-`TestableModule::getDataPath()`) exists only to redirect filesystem writes into a
-temporary directory.
+Facts from core source (`application/src/Test/*`, `application/test/bootstrap.php`, core CI):
 
-## Testing Module event handlers
+- Tests extend `Omeka\Test\DbTestCase` (each test runs in a transaction that is rolled back) or `Omeka\Test\AbstractHttpControllerTestCase` (controller dispatch).
+- Connection settings come from `application/test/config/database.ini` (copy `database.ini.dist`; keys `user`, `password`, `dbname`, `host`).
+- **The test bootstrap drops every table in that database and reinstalls the schema.** Use a dedicated empty database such as `omeka_test`, never a real instance's database. Confirm the `dbname` before running anything.
+- Core CI creates the database, rewrites `database.ini` with `sed`, then runs PHPUnit from `application/test` with the project's PHPUnit config. Mirror that in CI for modules: install Omeka S, place the module in `modules/`, point tests at it.
 
-Omeka handlers take a `Laminas\EventManager\Event` and communicate through
-params, the target, and `echo`. So:
+Write tests that use the real API (`$services->get('Omeka\ApiManager')`) to create fixtures, and assert permissions by authenticating as different roles.
 
-```php
-$view = new PhpRenderer();          // the stub; carries view vars via __get/__set
-$view->resource = $media;
-$module = new TestableModule(new TestServiceLocator([
-    'Omeka\Logger' => new Logger(),
-    ElpFileService::class => new FakeElpFileService('hash', true, true, true),
-]));
+## 5. Level C: browser checks
 
-ob_start();
-$module->handleAdminMediaShow(new Event('view.show.after', $view));
-$output = (string) ob_get_clean();
-```
+- Prefer a disposable instance (Docker, `omeka-s-cli core:install` on an empty DB) or the Playground with a Blueprint that provisions modules, users and sample content (`omeka-s-playground`, `omeka-s-blueprints`).
+- Keep selectors on roles/labels, not generated ids. Log in with a seeded test user; never use real credentials.
+- Do not claim browser tests ran if you only linted the spec files.
 
-Register **only** the services the branch under test should reach.
-`TestServiceLocator::get()` throws on an unregistered name, so a handler that
-takes an unintended path fails loudly instead of quietly asserting nothing.
-Handlers render through `$view->partial()`, which the stub records in
-`$view->partials` instead of resolving a real `.phtml`.
-
-## The coverage gate
-
-`make test-coverage` enforces `MIN_COVERAGE` (90) on **line** coverage and fails
-on any failing test. The measured set is `src/` plus the root `Module.php`,
-excluding `*Factory.php`. See ADR-32-01 for why the gate is shaped this way.
-
-Two traps:
-
-- **Do not pipe PHPUnit into another command in the Make target.** `/bin/sh` has
-  no portable `pipefail`, so the recipe would report the pipe's exit status and
-  a failing suite would pass. This is exactly the bug ADR-32-01 records.
-- **`pcov.directory` must be pinned to the repository root.** Left to
-  auto-detect, pcov silently omits the root-level `Module.php`, so a pcov
-  machine and an xdebug machine (what CI uses) gate on different numbers. The
-  Make target passes `-d pcov.directory=$(CURDIR)`.
-
-If a line is genuinely unreachable in a unit test, exclude that *method* with
-`@codeCoverageIgnore` and a comment saying why — never widen the exclusion to a
-whole file, which is how `Module.php` went 985 lines without measurement.
-
-## Verification
+## 6. Quality gates
 
 ```bash
-make test                                   # fast, no coverage
-make test-coverage                          # the gate CI runs
-vendor/bin/phpunit -c test/phpunit.xml --filter SomeTest --no-coverage
+find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l   # syntax
+vendor/bin/phpunit -c test/phpunit.xml                                         # project config path may differ
+vendor/bin/phpcs . --standard=PSR2 --extensions=php --ignore=vendor/,node_modules/   # if the project uses PHPCS
 ```
 
-Run the whole suite before claiming a fix: several failures here only appear in
-combination, because a `static` in production code outlives a single test.
+Core ships `.php-cs-fixer.dist.php` (PSR-2 based); several community modules use PHPCS with `--standard=PSR2`. Follow what the project already enforces; do not add a second formatter.
 
-## Failure modes
+## 7. CI sketch (GitHub Actions)
 
-- **"Class ... not found" during report generation**: a class reachable from the
-  coverage include set has no stub. `processUncoveredFiles="true"` loads every
-  included file even when no test touches it.
-- **A test passes alone and fails in the suite**: shared static state. Prefer
-  keying such state on the object it belongs to (see
-  `DownloadFormats::enqueueDownloadAssets`) over adding a test-only reset.
-- **Coverage differs between your machine and CI**: different driver. Check
-  `php -m | grep -iE 'xdebug|pcov'`.
+Use `shivammathur/setup-php` for PHP, `composer install --no-interaction --prefer-dist`, a MySQL/MariaDB service for level B, least-privilege `permissions: contents: read`, and no secrets in pull-request jobs. Pin third-party actions to a version tag or commit SHA following the repository's policy.
+
+## 8. Common mistakes
+
+- Running level B tests against a database that holds real data (they wipe it).
+- Mixing PHPUnit major versions between local and CI.
+- Fixtures that hardcode property/class ids (they differ by install); look them up by term.
+- Tests that depend on execution order or leftover state.
+- Reporting "tests pass" without saying which suite and which PHP version.
+
+## 9. Verify
+
+State: commands run, PHP/PHPUnit versions, database used, pass/fail counts, and anything not run (for example browser tests) with the reason.
+
+## When the tests already exist
+
+To measure whether they really catch regressions (surviving mutants, weak or missing assertions), see the `omeka-s-mutation-testing` skill if it is installed: Infection for PHPUnit, StrykerJS for JavaScript. It starts from a passing suite and only changes tests.
+
+## References
+
+- [references/test-patterns.md](references/test-patterns.md)

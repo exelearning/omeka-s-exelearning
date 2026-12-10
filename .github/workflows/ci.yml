@@ -37,16 +37,24 @@ jobs:
   lint_and_test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 8.3 is the declared source-compatibility floor; 8.4 is the current
+        # recommended runtime. Coverage is measured once, on the floor.
+        php-version: ['8.3', '8.4']
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: ${{ matrix.php-version }}
           extensions: mbstring, intl, curl, dom, json, pdo, mysql, xml, zip
           tools: composer:v2
-          coverage: xdebug
+          coverage: ${{ matrix.php-version == '8.3' && 'xdebug' || 'none' }}
 
       # === CACHING ===
       - name: Get Composer cache directory
@@ -80,10 +88,15 @@ jobs:
       # Fails on a failing test as well as on coverage below MIN_COVERAGE.
       # Both gates live in the Make target so a laptop and CI agree.
       - name: Run unit tests with coverage
+        if: matrix.php-version == '8.3'
         run: make test-coverage
 
+      - name: Run unit tests
+        if: matrix.php-version != '8.3'
+        run: vendor/bin/phpunit -c test/phpunit.xml
+
       - name: Add coverage to job summary
-        if: always()
+        if: always() && matrix.php-version == '8.3'
         run: |
           echo "## 📊 Code Coverage" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
@@ -101,7 +114,7 @@ jobs:
       # from the protected main branch are rejected without credentials.
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
-        if: always()
+        if: always() && matrix.php-version == '8.3'
         with:
           use_oidc: true
           files: artifacts/coverage/clover.xml
@@ -112,33 +125,8 @@ jobs:
 
       - name: Upload HTML coverage report
         uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && matrix.php-version == '8.3'
         with:
           name: coverage-report
           path: artifacts/coverage/html/
           retention-days: 30
-
-  # composer.json promises PHP >= 7.4 but config.platform only affects
-  # dependency resolution; this job runs the suite on the floor itself
-  # (an array_is_list() call once shipped because only 8.3 was tested).
-  test_php_floor:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '7.4'
-          extensions: mbstring, intl, dom, json, xml, zip
-          tools: composer:v2
-          coverage: none
-
-      - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist
-
-      - name: Run unit tests
-        run: vendor/bin/phpunit -c test/phpunit.xml

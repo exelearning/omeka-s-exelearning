@@ -21,12 +21,12 @@
         "educational content"
     ],
     "require": {
-        "php": ">=7.4",
+        "php": "^8.3",
         "ext-zip": "*"
     },
     "config": {
         "platform": {
-            "php": "7.4"
+            "php": "8.3"
         },
         "allow-plugins": {
             "omeka/composer-addon-installer": true
