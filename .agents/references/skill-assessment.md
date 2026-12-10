@@ -45,7 +45,8 @@ upstream files stay verbatim and project procedures stay local.
 
 Project rules take precedence. The upstream skills describe current Omeka S releases on PHP 8.1+;
 this module now targets `^8.2` (`composer.json`) with `config.platform.php` set to 8.2. CI verifies
-the 8.2 floor and a current maintained runtime (8.4). See the ADR that records the floor change.
+the 8.2 floor and a current maintained runtime (8.4). See
+[ADR-77-01](../../docs/architecture/adr/ADR-77-01-raise-the-php-floor-to-8-2.md).
 
 `github-actions-hardening` was installed with `gh skills` from `github/awesome-copilot`.
 It applies to the existing CI and the new skill updater. Keep the upstream copy unchanged;
