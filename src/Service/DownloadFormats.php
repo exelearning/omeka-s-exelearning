@@ -234,10 +234,10 @@ final class DownloadFormats
         if ($enqueuedFor === null) {
             $enqueuedFor = new \SplObjectStorage();
         }
-        if ($enqueuedFor->contains($view)) {
+        if ($enqueuedFor->offsetExists($view)) {
             return;
         }
-        $enqueuedFor->attach($view);
+        $enqueuedFor->offsetSet($view, null);
         $view->headScript()->appendFile(
             $view->assetUrl('js/omeka-exe-download.js', 'ExeLearning')
         );

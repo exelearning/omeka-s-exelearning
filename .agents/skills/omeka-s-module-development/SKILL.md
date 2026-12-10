@@ -1,138 +1,105 @@
 ---
+description: Develop, extend, debug, and package Omeka S modules (PHP, Laminas, Doctrine), including Module.php and AbstractModule, config/module.ini, module.config.php, service factories, event listeners, API adapters, entities, forms, controllers, routes, jobs, and the install/upgrade lifecycle. Use when creating or changing code inside an Omeka S module. Not for Omeka Classic plugins, theme templates, or WordPress and Moodle plugins.
+license: MIT (complete terms in LICENSE.txt)
+metadata:
+    author: omeka-s-contrib
+    github-path: skills/omeka-s-module-development
+    github-ref: refs/tags/v0.2.1
+    github-repo: https://github.com/omeka-s-contrib/omeka-s-skills
+    github-repo-id: "1491147774"
+    github-tree-sha: 414d5dd236ef9e7c0531fd304ea5c74c48f4fb87
+    version: 0.2.1
 name: omeka-s-module-development
-description: "Use when working on this Omeka S module's structure: Module.php lifecycle (install/upgrade/uninstall), config/module.config.php wiring, services and factories, the config form, ACL and CSRF boundaries, settings, and where files live on disk."
 ---
+# Omeka S module development
 
-# Omeka S Module Development
-
-Compatibility: Omeka S >= 4.0 on PHP >= 7.4 (composer.json pins the 7.4 platform; CI runs 8.3). Laminas MVC 3 / ServiceManager 3.
-
+Workflow for creating or changing an Omeka S module without touching core.
 
 ## When to use
 
-Reach for this before changing `Module.php`, `config/module.config.php`, anything
-under `src/Service/`, the module config form, or the on-disk layout. For the API
-layer and event payloads see `omeka-s-api-and-adapters`; for tests see
-`omeka-s-testing`.
+Any change to a directory that contains `config/module.ini` and `Module.php`: new features, hooks into core screens or the API, new database tables, settings pages, admin routes, upgrades, bug fixes.
 
-## The shape of this module
+## 1. Inspect first
 
+1. Read `config/module.ini`: `name`, `version`, `omeka_version_constraint`, `configurable`.
+2. Read `Module.php`, `config/module.config.php`, `composer.json` (PHP floor, dev tools) and the existing `test/` setup.
+3. Find the target Omeka S version (`omeka-s-cli core:version`, or core `application/Module.php`). Core 4.x needs PHP >= 8.1; a module may support older PHP only if its own `composer.json` says so. Match the module's existing PHP floor and code style rather than imposing one.
+4. Look at a similar core class or an existing module before inventing a pattern. Core source is the ground truth: `application/src/Module/AbstractModule.php`, `application/config/module.config.php`.
+
+## 2. Module anatomy
+
+```text
+MyModule/
+├── config/module.ini            required: [info] name, version
+├── config/module.config.php     returned by Module::getConfig()
+├── Module.php                   class Module extends \Omeka\Module\AbstractModule
+├── src/                         PSR-4 namespace = module directory name (default autoloader)
+├── view/                        .phtml templates (add via view_manager.template_path_stack)
+├── asset/  language/  data/     optional
+└── test/                        optional
 ```
-Module.php                  lifecycle + every event handler (kept under the coverage gate)
-config/module.config.php    routes, controllers, services, form elements, file renderers
-config/module.ini           metadata; `make package` writes the version here
-src/Controller/             Api, Content, Editor, StylesServe, Admin\Styles
-src/Service/                ElpFileService, StylesService, EditorBundle, DownloadFormats, ZipSafety
-src/Media/FileRenderer/     ExeLearningRenderer (registered as `exelearning_renderer`)
-src/Form/                   ConfigForm, StylesUploadForm
-view/                       .phtml partials, resolved via template_path_stack
-configured files/exelearning/ extracted ELPX content; resolve the files dir with Service\FilesPath
-dist/static/                the bundled editor -- a release artifact, see ADR-28-01
-```
 
-`Module.php` lives at the repository root, which is Omeka's convention and means
-it is **outside** Composer's `ExeLearning\ -> src/` PSR-4 map. Omeka loads it
-directly; the test bootstrap has an explicit branch for it. Do not "fix" this by
-moving it.
+`AbstractModule::getAutoloaderConfig()` registers `src/` under the module's namespace, so the directory name and PHP namespace must match. A copy-ready skeleton is in [assets/module-skeleton](assets/module-skeleton).
 
-## Lifecycle
+Omeka S refuses a module whose `module.ini` lacks `name` or `version` (state `invalid_ini`). Other recognised keys seen in official and community modules: `description`, `author`, `author_link`, `module_link`, `support_link`, `license`, `tags`, `configurable`, `omeka_version_constraint` (Composer-style constraint, e.g. `^4.0.0`), `translation_directory`.
 
-`install()`, `uninstall()` and `upgrade()` all receive a `ServiceLocatorInterface`
-and must be **idempotent** — Omeka can re-run an upgrade, and a partially
-installed module still has to uninstall cleanly.
+## 3. Lifecycle hooks (override on `Module`)
 
-- `install()` widens `media_type_whitelist` and `extension_whitelist` through
-  `Omeka\Settings`. Always merge into the existing whitelist and re-index with
-  `array_values()`: Omeka serialises these as JSON arrays, and a gapped key list
-  becomes a JSON object instead. Claim only what `.elpx` needs -- these lists are
-  installation-wide -- record the entries the module itself added in
-  `exelearning_whitelist_additions`, and have `uninstall()` take back exactly
-  those. Never write back a whitelist that was read empty: Omeka's file validator
-  reads an empty list as "allow nothing".
-- `upgrade()` also withdraws `Module::LEGACY_WHITELIST_ADDITIONS` -- values older
-  releases added without recording provenance. Withdraw such a value without
-  claiming it in the bookkeeping setting, so `uninstall()` never subtracts
-  entries the module cannot prove it added.
-- To decide whether a site page already renders media, read Omeka's resolved
-  configuration, never the mere existence of a helper or service:
-  `Omeka\Site\ThemeManager::getCurrentTheme()` plus
-  `Omeka\ResourcePageBlockLayoutManager::getResourcePageBlocks($theme)`, exactly
-  as core's `ResourcePageBlocksFactory` does. `mediaEmbeds` is a removable
-  default, so its presence in the resolved blocks is the only reliable answer.
-- `uninstall()` and `upgrade()` both call `removeEditorInstallerSettings()`.
-  Deleting a key that was never set must not fail.
-- Adding a new setting means deciding what `uninstall()` does with it. Leaving
-  orphan settings behind is a bug, not a default.
+| Method | Use |
+|---|---|
+| `install(ServiceLocatorInterface $services)` | Create tables (`$services->get('Omeka\Connection')->executeStatement(...)`), seed settings. Throw to abort install. |
+| `uninstall($services)` | Remove only what this module created. |
+| `upgrade($oldVersion, $newVersion, $services)` | Run when `module.ini` `version` is higher than the stored one. Compare with `version_compare`; make each step idempotent. |
+| `onBootstrap(MvcEvent $e)` | Call `parent::onBootstrap($e)` first (it sets the service locator and calls `attachListeners`). |
+| `attachListeners($sharedEventManager)` | Attach event listeners (see [events](references/events-and-config.md)). |
+| `getConfigForm($renderer)` / `handleConfigForm($controller)` | Settings screen; needs `configurable = true` in `module.ini`. |
+| `getConfig()` | `return include __DIR__ . '/config/module.config.php';` |
 
-## Wiring in `config/module.config.php`
+## 4. Choose the extension point
 
-Every collaborator is constructed by a factory; nothing is `new`-ed inside a
-controller. Register in the matching section:
+| Need | Mechanism |
+|---|---|
+| Change core behaviour or output | Shared event listener in `attachListeners()` |
+| New admin/site page | Controller + `router.routes` + `navigation` + `view_manager` |
+| New persistent data | Doctrine entity in `src/Entity` + `entity_manager.mapping_classes_paths`; API adapter + representation if exposed via REST |
+| Filter API results | `api.search.query` on the relevant adapter |
+| Settings | `Omeka\Settings` (global), `Omeka\Settings\Site`, `Omeka\Settings\User` services |
+| Background work | A job class extending `Omeka\Job\AbstractJob`, dispatched with `Omeka\Job\Dispatcher` |
+| Permissions | ACL rules on `Omeka\Acl` (see `omeka-s-security`) |
+| Custom view helper, form element, controller plugin, block layout, data type | Matching key in `module.config.php` with a factory |
 
-| What | Section |
-| --- | --- |
-| Controller | `controllers.factories` + a short alias in `controllers.aliases` |
-| Service | `service_manager.factories` |
-| Form | `form_elements.invokables` |
-| Media renderer | `media_renderers.factories` (the `renderer` column); `file_renderers.aliases` only for legacy media whose column is `file` |
-| Route | `router.routes` |
+Prefer factories over `new` with service lookups inside constructors; register them under the config key for that component type (list in [events-and-config](references/events-and-config.md)).
 
-Factories are excluded from the coverage requirement, so keep them to wiring
-only — a factory with a branch in it is logic that has escaped its test.
+## 5. Decision rules
 
-Admin routes must be nested under the `admin` route's `child_routes` so Omeka
-applies its admin ACL; a top-level route bypasses that entirely.
+- Never edit `application/`. If an event or config key does not exist for your need, say so; do not invent one.
+- Check the exact event name and payload in the target version's source (`grep -rn "triggerEvent\|->trigger(" application/src application/view`) before attaching.
+- Use API calls (`$this->api()` in controllers, `$services->get('Omeka\ApiManager')`) instead of raw SQL for core data; they apply permissions and fire events.
+- Settings keys are global strings: prefix them with the module name.
+- Keep `module.ini` `version` and the git tag / release ZIP version in sync.
 
-## Security boundaries
+## 6. Common mistakes
 
-Three rules this module already enforces; keep them intact.
+- Forgetting `parent::onBootstrap($event)` when overriding `onBootstrap`.
+- Namespace not matching the directory name, so classes are not autoloaded.
+- Writing `install()` SQL that fails on re-install because `uninstall()` left tables behind (or vice versa).
+- Trusting UI visibility as authorization: hiding a link is not access control.
+- Using `$_GET`/`$_POST` directly or echoing values without escaping (see `omeka-s-security`).
+- Changing the Doctrine entity without a matching `upgrade()` migration.
+- Shipping `vendor/` dev dependencies or tests in the release ZIP.
 
-1. **Never expose `/files/exelearning/` or `data/exelearning/` directly.** All
-   extracted content is served by `ContentController::serveAction`, which
-   validates the 40-hex-character SHA1, rejects `..`, and sets the CSP and
-   `X-Content-Type-Options` headers.
-2. **State-changing endpoints validate CSRF** via `CsrfValidationTrait`, which
-   reads the token from the `csrf` POST field, the `X-CSRF-Token` header, or the
-   `csrf` query parameter, and validates it with `Laminas\Validator\Csrf`
-   (`name => 'csrf'`). A missing token is a rejection, never a skip.
-3. **Authorisation is separate from CSRF.** After the token check, ask the ACL:
-   `$acl->userIsAllowed('Omeka\Entity\Media', 'update')`. A valid token proves
-   the request came from your page, not that the user may perform the action.
-
-## Base paths and the Playground
-
-URLs are built from the **request URI**, not `getBasePath()`. In the PHP-WASM
-playground the prefix (`/playground/{uuid}/php83/`) is present in the request URI
-but missing from `$_SERVER['SCRIPT_NAME']`, so `getBasePath()` lies.
-`extractBasePath()` (in the controllers and the renderer) derives the prefix by truncating at the first
-`/admin/`, `/s/` or `/api/` segment. Any new URL construction must go through the
-same helper, and prefer emitting a **relative** content path that the client
-resolves against `window.location`.
-
-## Verification
+## 7. Verify
 
 ```bash
-make lint            # PSR2 over src/, config/, Module.php
-make test-coverage   # full suite + the MIN_COVERAGE gate (ADR-32-01)
+php -l Module.php && find src -name '*.php' -print0 | xargs -0 -n1 php -l
+# Inside a running installation: activate and exercise the module
+omeka-s-cli module:install MyModule        # Omeka-S-Cli, if available
+omeka-s-cli module:status MyModule
 ```
 
-Both must pass before a change is done. `make fix` auto-corrects most PSR2
-findings.
+Then run the module's PHPUnit and lint targets (see `omeka-s-testing`). In the admin UI, install, open the config form, deactivate, upgrade by bumping the version, and uninstall. Report which of these you actually ran.
 
-## Failure modes
+## References
 
-- **Route resolves but the controller is "not found"**: the alias in
-  `controllers.aliases` and the `controller` value in the route defaults disagree,
-  or `__NAMESPACE__` is missing from the route defaults.
-- **Service not found at runtime, fine in tests**: registered in the test
-  container but not in `service_manager.factories`.
-- **Settings vanish after upgrade**: `upgrade()` deleting keys unconditionally
-  instead of only the legacy ones.
-- **Content 404s only in the playground**: a URL built from `getBasePath()`
-  instead of `extractBasePath()`.
-
-## Escalation
-
-Read the Omeka S developer documentation for module structure and events before
-inventing a pattern, and run `make architecture-records` to list the ADRs — a
-durable decision may already have been made.
+- [events-and-config.md](references/events-and-config.md): config keys, verified event names, ACL and entity notes.
+- Official docs: <https://omeka.org/s/docs/developer/> (events: `events/server_event_reference`, services: `configuration/services_and_factories`); core source: <https://github.com/omeka/omeka-s>; example modules: <https://github.com/omeka-s-modules>.

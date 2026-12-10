@@ -1,7 +1,7 @@
 # ExeLearning for Omeka S
 
-Upload, preview and edit ELPX media. PHP 7.4 is the Composer compatibility floor;
-check `config/module.ini` and CI for supported Omeka/runtime versions.
+Upload, preview and edit ELPX media. PHP 8.2 is the minimum source-compatibility target;
+check `config/module.ini` and CI for supported Omeka S and runtime versions.
 `CLAUDE.md` and `.github/copilot-instructions.md` point here.
 
 ## Working rules
@@ -38,13 +38,23 @@ an artifact and rewrites metadata; use the release skill before invoking it.
 
 ## Skills
 
-Load only the skill matching the work:
+Load only the skill matching the work. Community Omeka S skills are vendored under
+`.agents/skills/`; local `exelearning-*` skills hold this repository's procedures.
 
 | Skill | Task |
 | --- | --- |
-| `omeka-s-module-development` | Lifecycle, configuration, factories, settings and storage |
+| `omeka-s-router` | Orient a task that spans module, Blueprint, Playground and compose files |
+| `omeka-s-module-development` | Upstream Omeka S module structure, lifecycle and packaging |
+| `omeka-s-testing` | Upstream PHPUnit, fixtures and CI guidance |
+| `omeka-s-mutation-testing` | Infection and StrykerJS campaigns and survivor triage |
+| `omeka-s-security` | ACL, input, upload and template security review |
+| `omeka-s-blueprints` | `blueprint.json` authoring and validation |
+| `omeka-s-playground` | Playground previews and share links |
+| `omeka-s-docker` | `docker-compose.yml` and the `erseco/alpine-omeka-s` image |
+| `omeka-s-rest-api` | `/api/exelearning` and REST/JSON-LD integration |
+| `exelearning-module-development` | This module's lifecycle, wiring, settings and storage |
+| `exelearning-testing` | This module's stubs, doubles and coverage gate |
 | `omeka-s-api-and-adapters` | API listeners, entity/representation payloads and custom endpoints |
-| `omeka-s-testing` | Test doubles, stubs and coverage |
 | `elpx-editor-boundaries` | ZIP extraction, content proxy, preview and editor messages |
 | `add-service`, `add-route`, `add-event` | Concrete integration procedures |
 | `verify`, `release`, `i18n` | Verification, packaging and translation workflows |
