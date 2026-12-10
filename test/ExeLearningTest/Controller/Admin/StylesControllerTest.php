@@ -97,6 +97,20 @@ class StylesControllerTest extends TestCase
         @unlink($zip2);
     }
 
+    public function testProcessUploadsDoesNotTreatANonListNumericArrayAsTransposed(): void
+    {
+        $zip = $this->makeZip('alpha', 'a{}');
+        // fromFiles() produces a list. A numeric array with gaps is not one of
+        // the three documented shapes and must be rejected, not half-installed.
+        $summary = $this->invokePrivate('processUploads', [[
+            0 => ['tmp_name' => $zip, 'name' => 'alpha.zip', 'error' => UPLOAD_ERR_OK],
+            2 => ['tmp_name' => $zip, 'name' => 'alpha.zip', 'error' => UPLOAD_ERR_OK],
+        ]]);
+        $this->assertSame([], $summary['installed']);
+        $this->assertCount(1, $summary['errors']);
+        @unlink($zip);
+    }
+
     public function testUploadErrorMessageCoversEveryPhpErrCode(): void
     {
         $reflection = new \ReflectionMethod(
