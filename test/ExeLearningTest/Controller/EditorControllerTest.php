@@ -726,4 +726,56 @@ class EditorControllerTest extends TestCase
         };
         $this->assertSame('', $this->callProtectedMethod($this->controller, 'resolveBasePath', [$request]));
     }
+
+    // =========================================================================
+    // exportAction() - anonymous export bootstrap
+    // =========================================================================
+
+    public function testExportActionRejectsMissingMediaId(): void
+    {
+        $this->controller->setQueryParams([]);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertInstanceOf(\Laminas\Http\Response::class, $result);
+        $this->assertSame(400, $result->getStatusCode());
+        $this->assertSame('Missing media_id', $result->getContent());
+    }
+
+    public function testExportActionRejectsNonNumericMediaIdAsMissing(): void
+    {
+        $this->controller->setQueryParams(['media_id' => 'abc']);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(400, $result->getStatusCode());
+        $this->assertSame('Missing media_id', $result->getContent());
+    }
+
+    public function testExportActionReturns404ForUnknownMedia(): void
+    {
+        $this->controller->setQueryParams(['media_id' => '123']);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(404, $result->getStatusCode());
+        $this->assertSame('Media not found', $result->getContent());
+    }
+
+    public function testExportActionRejectsNonExeLearningMedia(): void
+    {
+        $media = new \Omeka\Api\Representation\MediaRepresentation(
+            'http://example.com/files/original/document.pdf',
+            'Test PDF',
+            'document.pdf',
+            123
+        );
+        $this->controller->addMedia(123, $media);
+        $this->controller->setQueryParams(['media_id' => '123']);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(400, $result->getStatusCode());
+        $this->assertSame('Not an eXeLearning file', $result->getContent());
+    }
 }
