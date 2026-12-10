@@ -692,7 +692,10 @@ function queueMutation(document, target, addedNodes, removedNodes) {
     for (const observer of document._observers) {
         for (const observation of observer.observations) {
             if (!ancestors.includes(observation.target)) continue;
-            if (observation.options.childList === false) continue;
+            // MutationObserver defaults childList to false and only reports
+            // descendants of the observed node when subtree is enabled.
+            if (!observation.options.childList) continue;
+            if (observation.target !== target && !observation.options.subtree) continue;
             observer.records.push({
                 type: 'childList',
                 target,

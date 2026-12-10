@@ -392,7 +392,31 @@ class EditorControllerTest extends TestCase
 
         $result = $this->controller->editAction();
 
-        // Should redirect when user not allowed
+        // Should redirect when user not allowed, without building the editor.
+        $this->assertInstanceOf(\Laminas\Http\Response::class, $result);
+        $this->assertNotInstanceOf(ViewModel::class, $result);
+        $this->assertEquals(302, $result->getStatusCode());
+    }
+
+    public function testEditActionRedirectsWhenApiDeniesPermission(): void
+    {
+        $identity = new class {
+            public function getId(): int { return 1; }
+            public function getName(): string { return 'Test User'; }
+        };
+        $this->controller->setIdentity($identity);
+        $this->controller->setRouteParams(['id' => '123']);
+        $this->controller->setApiManager(new class {
+            public function read(string $resource, $id)
+            {
+                throw new \Omeka\Api\Exception\PermissionDeniedException('denied');
+            }
+        });
+
+        $result = $this->controller->editAction();
+
+        $this->assertInstanceOf(\Laminas\Http\Response::class, $result);
+        $this->assertNotInstanceOf(ViewModel::class, $result);
         $this->assertEquals(302, $result->getStatusCode());
     }
 
@@ -777,5 +801,21 @@ class EditorControllerTest extends TestCase
 
         $this->assertSame(400, $result->getStatusCode());
         $this->assertSame('Not an eXeLearning file', $result->getContent());
+    }
+
+    public function testExportActionHidesPermissionFailuresBehindNotFound(): void
+    {
+        $this->controller->setQueryParams(['media_id' => '123']);
+        $this->controller->setApiManager(new class {
+            public function read(string $resource, $id)
+            {
+                throw new \Omeka\Api\Exception\PermissionDeniedException('denied');
+            }
+        });
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(404, $result->getStatusCode());
+        $this->assertSame('Media not found', $result->getContent());
     }
 }
