@@ -2,7 +2,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/exelearning/omeka-s-exelearning/ci.yml?branch=main&label=CI)](https://github.com/exelearning/omeka-s-exelearning/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/exelearning/omeka-s-exelearning/graph/badge.svg)](https://codecov.io/gh/exelearning/omeka-s-exelearning)
 ![Omeka S Version](https://img.shields.io/badge/Omeka_S-%3E%3D4.0-blue)
-![PHP Version](https://img.shields.io/badge/PHP-%3E%3D%208.2-8892bf)
+![PHP Version](https://img.shields.io/badge/PHP-%3E%3D%208.3-8892bf)
 ![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)
 ![Downloads](https://img.shields.io/github/downloads/exelearning/omeka-s-exelearning/total)
 ![Last Commit](https://img.shields.io/github/last-commit/exelearning/omeka-s-exelearning)
@@ -156,9 +156,13 @@ make architecture-check     # validate identifiers, metadata, cross-references
 ## Requirements
 
 - Omeka S 4.0 or higher
-- PHP 8.2 or higher with the ZipArchive extension. 8.2 is the minimum
+- PHP 8.3 or higher with the ZipArchive extension. 8.3 is the minimum
   source-compatibility target; 8.4 is the recommended runtime where the
   corresponding Omeka S release supports it.
+
+> Omeka S checks `omeka_version_constraint` when it discovers a module, but it
+> does not check the module's PHP requirement when installing from a ZIP.
+> Upgrade PHP before installing or activating this module.
 
 ## Issues and Support
 

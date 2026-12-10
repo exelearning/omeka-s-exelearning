@@ -1,6 +1,6 @@
 # ExeLearning for Omeka S
 
-Upload, preview and edit ELPX media. PHP 8.2 is the minimum source-compatibility target;
+Upload, preview and edit ELPX media. PHP 8.3 is the minimum source-compatibility target;
 check `config/module.ini` and CI for supported Omeka S and runtime versions.
 `CLAUDE.md` and `.github/copilot-instructions.md` point here.
 
@@ -40,6 +40,8 @@ an artifact and rewrites metadata; use the release skill before invoking it.
 
 Load only the skill matching the work. Community Omeka S skills are vendored under
 `.agents/skills/`; local `exelearning-*` skills hold this repository's procedures.
+When community and project-specific skills conflict, follow the project-specific
+skills and the accepted architecture decisions.
 
 | Skill | Task |
 | --- | --- |

@@ -5,7 +5,7 @@ description: "Use when working on this Omeka S module's structure: Module.php li
 
 # eXeLearning Module Development
 
-Compatibility: Omeka S >= 4.0 on PHP >= 8.2 (composer.json pins the 8.2 platform; CI runs 8.2 and 8.4). Laminas MVC 3 / ServiceManager 3.
+Compatibility: Omeka S >= 4.0 on PHP >= 8.3 (composer.json pins the 8.3 platform; CI runs 8.3 and 8.4). Laminas MVC 3 / ServiceManager 3.
 
 
 ## When to use

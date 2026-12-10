@@ -34,9 +34,9 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           coverage: none
-          # PHPMD 3 needs PHP 8.1+; pin the module's 8.2 compatibility floor
+          # PHPMD 3 needs PHP 8.1+; pin the module's 8.3 compatibility floor
           # instead of letting setup-php infer it from composer.json.
-          php-version: '8.2'
+          php-version: '8.3'
           tools: phpmd:3.0.0
 
       - name: Run PHPMD

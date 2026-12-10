@@ -5,7 +5,7 @@ description: "Use when writing or fixing tests for this Omeka S module: the test
 
 # Testing This eXeLearning Module
 
-Compatibility: PHPUnit 9.6, PHP >= 8.2. Runs with no database, no web server and no Omeka installation.
+Compatibility: PHPUnit 9.6, PHP >= 8.3. Runs with no database, no web server and no Omeka installation.
 
 
 ## When to use
