@@ -38,15 +38,6 @@
     }
 
     /**
-     * Extract media ID from a URL like /admin/media/15
-     */
-    function extractMediaId(url) {
-        if (!url) return null;
-        var match = url.match(/\/media\/(\d+)/);
-        return match ? parseInt(match[1], 10) : null;
-    }
-
-    /**
      * Check if a thumbnail element is for an eXeLearning item.
      */
     function isElpxResource(element) {
