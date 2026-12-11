@@ -22,7 +22,7 @@ endif
 
 .PHONY: help check-docker check-bun up upd down pull build lint fix shell clean seed \
         fetch-editor-source build-editor build-editor-no-update clean-editor \
-        package generate-pot update-po check-untranslated compile-mo i18n test test-coverage \
+        package generate-pot update-po check-untranslated compile-mo i18n test test-js test-coverage \
         architecture-records architecture-check
 
 # ============================================================================
@@ -208,6 +208,10 @@ test:
 	@echo "Running unit tests..."
 	@"vendor/bin/phpunit" -c test/phpunit.xml
 
+test-js:
+	@echo "Running JavaScript tests..."
+	@node --test test/*.test.cjs
+
 # Minimum line coverage enforced by `make test-coverage`. This is a ratchet:
 # raise it when coverage improves, never lower it to make a build pass.
 MIN_COVERAGE ?= 90
@@ -392,6 +396,7 @@ help:
 	@echo "  lint                   - Run PHP linter (PHP_CodeSniffer) + architecture-check"
 	@echo "  fix                    - Automatically fix PHP code style issues"
 	@echo "  test                   - Run unit tests with PHPUnit"
+	@echo "  test-js                - Run the JavaScript tests with the Node.js test runner"
 	@echo "  test-coverage          - Run tests with coverage report (requires xdebug/pcov)"
 	@echo "  architecture-records   - Print the ADR and change indexes"
 	@echo "  architecture-check     - Validate architecture record identifiers/metadata"

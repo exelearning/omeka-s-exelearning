@@ -15,6 +15,7 @@ abstract class AbstractActionController
     protected ?object $request = null;
     protected ?Response $response = null;
     protected array $routeParams = [];
+    protected array $queryParams = [];
     protected ?object $identity = null;
     protected ?object $event = null;
     protected ?object $apiManager = null;
@@ -54,14 +55,21 @@ abstract class AbstractActionController
         $this->routeParams = $params;
     }
 
+    public function setQueryParams(array $params): void
+    {
+        $this->queryParams = $params;
+    }
+
     public function params(?string $param = null, $default = null)
     {
         if ($param === null) {
-            return new class($this->routeParams) {
+            return new class($this->routeParams, $this->queryParams) {
                 private array $params;
-                public function __construct(array $params)
+                private array $queryParams;
+                public function __construct(array $params, array $queryParams)
                 {
                     $this->params = $params;
+                    $this->queryParams = $queryParams;
                 }
                 public function fromRoute($name, $default = null)
                 {
@@ -69,7 +77,7 @@ abstract class AbstractActionController
                 }
                 public function fromQuery($name, $default = null)
                 {
-                    return $default;
+                    return $this->queryParams[$name] ?? $default;
                 }
                 public function fromPost($name, $default = null)
                 {
