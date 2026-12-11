@@ -804,3 +804,230 @@ test('disposal leaves no pending export timers or unsettled operations', async (
     assert.equal(env.document.querySelector('.exelearning-download').getAttribute('data-busy'), null);
     assert.equal(env.timers.pending(), 0);
 });
+
+// ---------------------------------------------------------------------------
+// Strict payload, protocol, state binding and concurrency
+// ---------------------------------------------------------------------------
+
+async function readyExport(env, format = 'pdf') {
+    env.fire(formatOf(env, format), 'click');
+    const iframe = onlyIframe(env);
+    bridgeReady(env, iframe);
+    await flush();
+    return { iframe, request: postedExports(iframe).at(-1) };
+}
+
+function formatOf(env, name) {
+    return env.document.querySelector('[data-format="' + name + '"]');
+}
+
+async function blobBytes(env, index) {
+    const blob = env.createdObjectUrls[index].blob;
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+}
+
+test('a valid ArrayBuffer payload downloads its exact bytes', async () => {
+    const env = setup();
+    const { iframe, request } = await readyExport(env);
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE',
+        requestId: request.requestId,
+        bytes: new Uint8Array([0, 1, 254, 255]).buffer,
+        mimeType: 'application/zip',
+    });
+    await flush();
+
+    assert.deepEqual(await blobBytes(env, 0), [0, 1, 254, 255]);
+});
+
+test('non-ArrayBuffer payloads are rejected', async () => {
+    const cases = [
+        ['arbitrary string', 'not-bytes'],
+        ['fabricated byteLength', { byteLength: 4 }],
+        ['negative byteLength', { byteLength: -1 }],
+        ['infinite byteLength', { byteLength: Infinity }],
+        ['NaN byteLength', { byteLength: NaN }],
+        ['missing payload', undefined],
+    ];
+    for (const [label, bytes] of cases) {
+        const env = setup();
+        const { iframe, request } = await readyExport(env);
+
+        fireMessage(env, iframe.contentWindow, {
+            type: 'OMEKA_EXPORT_FILE', requestId: request.requestId, bytes,
+        });
+        await flush();
+
+        assert.equal(env.createdObjectUrls.length, 0, label + ' must not download');
+        assert.equal(
+            env.document.querySelector('.exelearning-download__status').textContent,
+            'Download failed. Please try again.',
+            label
+        );
+    }
+});
+
+test('an empty ArrayBuffer is a valid empty export', async () => {
+    const env = setup();
+    const { iframe, request } = await readyExport(env);
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE', requestId: request.requestId, bytes: new ArrayBuffer(0),
+    });
+    await flush();
+
+    assert.equal(env.createdObjectUrls.length, 1);
+    assert.equal(env.createdObjectUrls[0].blob.size, 0);
+});
+
+test('an unrelated message with a request id and an error property does not consume the request', async () => {
+    const env = setup();
+    const { iframe, request } = await readyExport(env);
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'SOMETHING_ELSE',
+        requestId: request.requestId,
+        error: 'not the export protocol',
+    });
+    await flush();
+    assert.equal(env.document._clicks.length, 0);
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE',
+        requestId: request.requestId,
+        bytes: new Uint8Array([7]).buffer,
+    });
+    await flush();
+
+    assert.equal(env.document._clicks.length, 1);
+    assert.deepEqual(await blobBytes(env, 0), [7]);
+});
+
+test('an iframe replaced after readiness resolves cannot receive the queued export', async () => {
+    const env = setup();
+    const container = env.document.querySelector('.exelearning-download');
+    env.fire(formatOf(env, 'pdf'), 'click');
+    const first = onlyIframe(env);
+
+    // Resolve readiness, then replace the iframe before the queued .then runs.
+    bridgeReady(env, first);
+    container.setAttribute('data-media-id', '6');
+    env.fire(formatOf(env, 'epub3'), 'click');
+    const second = onlyIframe(env);
+    assert.notEqual(first, second);
+    // Make the replacement ready before the queued first operation runs.
+    bridgeReady(env, second);
+
+    await flush();
+    assert.equal(postedExports(first).length, 0, 'the old iframe must not receive the export');
+    assert.equal(postedExports(second).length, 1);
+    assert.equal(postedExports(second)[0].data.format, 'epub3');
+});
+
+test('overlapping exports keep the container busy until the last one settles', async () => {
+    const env = setup();
+    const container = env.document.querySelector('.exelearning-download');
+    env.fire(formatOf(env, 'pdf'), 'click');
+    const iframe = onlyIframe(env);
+    bridgeReady(env, iframe);
+    await flush();
+    env.fire(formatOf(env, 'epub3'), 'click');
+    await flush();
+
+    const requests = postedExports(iframe);
+    assert.equal(requests.length, 2);
+    assert.equal(container.getAttribute('data-busy'), '1');
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE', requestId: requests[0].requestId, bytes: new Uint8Array([1]).buffer,
+    });
+    await flush();
+    assert.equal(container.getAttribute('data-busy'), '1', 'one export is still running');
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE', requestId: requests[1].requestId, bytes: new Uint8Array([2]).buffer,
+    });
+    await flush();
+    assert.equal(container.getAttribute('data-busy'), null);
+});
+
+test('an original ELPX download and a generated export share the busy count', async () => {
+    let finishFetch;
+    const env = setup({
+        fetch: () => new Promise((resolve) => { finishFetch = resolve; }),
+    });
+    const container = env.document.querySelector('.exelearning-download');
+
+    env.fire(formatOf(env, 'elpx'), 'click');
+    assert.equal(container.getAttribute('data-busy'), '1');
+
+    env.fire(formatOf(env, 'pdf'), 'click');
+    const iframe = onlyIframe(env);
+    bridgeReady(env, iframe);
+    await flush();
+    assert.equal(container.getAttribute('data-busy'), '1');
+
+    finishFetch({ ok: true, status: 200, blob: () => Promise.resolve(new Blob(['original'])) });
+    await flush();
+    assert.equal(container.getAttribute('data-busy'), '1', 'the export is still running');
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE',
+        requestId: postedExports(iframe)[0].requestId,
+        bytes: new Uint8Array([3]).buffer,
+    });
+    await flush();
+    assert.equal(container.getAttribute('data-busy'), null);
+});
+
+test('out-of-order responses download the right filename and bytes', async () => {
+    const env = setup();
+    env.fire(formatOf(env, 'pdf'), 'click');
+    const iframe = onlyIframe(env);
+    bridgeReady(env, iframe);
+    await flush();
+    env.fire(formatOf(env, 'epub3'), 'click');
+    await flush();
+    const requests = postedExports(iframe);
+
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE', requestId: requests[1].requestId, bytes: new Uint8Array([20]).buffer,
+    });
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_EXPORT_FILE', requestId: requests[0].requestId, bytes: new Uint8Array([10]).buffer,
+    });
+    await flush();
+
+    assert.deepEqual(env.document._clicks.map((click) => click.download), ['lesson.epub', 'lesson.pdf']);
+    assert.deepEqual(await blobBytes(env, 0), [20]);
+    assert.deepEqual(await blobBytes(env, 1), [10]);
+});
+
+test('an older status timer cannot clear a newer error message', async () => {
+    const env = setup();
+    env.window.OMEKA_EXE_DOWNLOAD_I18N = { failed: 'first failure' };
+    let { iframe, request } = await readyExport(env);
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_REQUEST_EXPORT_ERROR', requestId: request.requestId, error: 'one',
+    });
+    await flush();
+    assert.equal(env.document.querySelector('.exelearning-download__status').textContent, 'first failure');
+
+    env.timers.tick(3000);
+    env.window.OMEKA_EXE_DOWNLOAD_I18N = { failed: 'second failure' };
+    ({ iframe, request } = await readyExport(env));
+    fireMessage(env, iframe.contentWindow, {
+        type: 'OMEKA_REQUEST_EXPORT_ERROR', requestId: request.requestId, error: 'two',
+    });
+    await flush();
+
+    env.timers.tick(1000);
+    assert.equal(
+        env.document.querySelector('.exelearning-download__status').textContent,
+        'second failure',
+        'the first timer must not clear the second message'
+    );
+    env.timers.tick(3000);
+    assert.equal(env.document.querySelector('.exelearning-download__status'), null);
+});

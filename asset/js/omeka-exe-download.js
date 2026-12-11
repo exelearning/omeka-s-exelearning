@@ -21,6 +21,7 @@
     var disposeTimer = null;
     var activeOperations = 0;
     var busyCounts = new WeakMap();
+    var statusTimers = new WeakMap();
 
     function cancellationError(message) {
         var error = new Error(message);
@@ -65,13 +66,14 @@
             if (state.settled) return;
             state.settled = true;
             state.ready = true;
-            state.resolve();
+            state.resolve(state);
             return;
         }
         // Never keep an unusable iframe cached: the next request must retry
         // with a fresh element and a fresh readiness promise. A ready iframe
         // also has to be removed when it is disposed later, so this part runs
         // even when the readiness promise already settled.
+        state.disposed = true;
         if (iframeState === state) {
             iframeState = null;
         }
@@ -90,6 +92,7 @@
             mediaId: mediaId,
             ready: false,
             settled: false,
+            disposed: false,
             timer: null,
             readyHandler: null,
             errorHandler: null,
@@ -212,7 +215,7 @@
             pending.resolve({ bytes: data.bytes, filename: data.filename, mimeType: data.mimeType });
             return;
         }
-        if (data.type === 'OMEKA_REQUEST_EXPORT_ERROR' || data.error) {
+        if (data.type === 'OMEKA_REQUEST_EXPORT_ERROR') {
             delete pendingExports[requestId];
             if (pending.timer !== null) clearTimeout(pending.timer);
             pending.reject(new Error(data.error || 'Export failed'));
@@ -222,16 +225,18 @@
     });
 
     function isExportBytes(bytes) {
-        if (!bytes) return false;
-        if (typeof bytes === 'string') return true;
-        return typeof bytes.byteLength === 'number';
+        // The bridge sends blob.arrayBuffer(). Compare the cross-realm tag
+        // rather than using instanceof: in the Node VM tests the ArrayBuffer
+        // is created in the test realm, and instanceof would reject it there
+        // even though it is a real ArrayBuffer in the browser.
+        return Object.prototype.toString.call(bytes) === '[object ArrayBuffer]';
     }
 
-    function requestExport(format) {
+    function requestExport(format, state) {
         return new Promise(function(resolve, reject) {
-            var state = iframeState;
-            if (!state || !state.ready || !state.el.contentWindow) {
-                reject(new Error('Editor iframe not ready'));
+            if (!state || state !== iframeState || !state.ready || state.disposed
+                || !state.el.contentWindow) {
+                reject(cancellationError('Export iframe is no longer current'));
                 return;
             }
             var requestId = 'exe-' + (nextRequestId++);
@@ -394,6 +399,18 @@
         existing.textContent = message;
     }
 
+    function showTransientStatus(container, message) {
+        var previous = statusTimers.get(container);
+        if (previous) {
+            clearTimeout(previous);
+        }
+        showStatus(container, message);
+        statusTimers.set(container, setTimeout(function() {
+            statusTimers.delete(container);
+            showStatus(container, '');
+        }, 4000));
+    }
+
     function closeAllMenus() {
         var open = document.querySelectorAll('.exelearning-download__menu[data-open="1"]');
         open.forEach(function(menu) {
@@ -469,7 +486,7 @@
             preparation = Promise.reject(error);
         }
         preparation
-            .then(function() { return requestExport(format); })
+            .then(function(state) { return requestExport(format, state); })
             .then(function(result) {
                 var mime = result.mimeType || (format === 'epub3' ? 'application/epub+zip' : 'application/zip');
                 var blob = new Blob([result.bytes], { type: mime });
@@ -481,8 +498,11 @@
                     return;
                 }
                 console.error('[omeka-exe-download]', err);
-                showStatus(container, (window.OMEKA_EXE_DOWNLOAD_I18N && window.OMEKA_EXE_DOWNLOAD_I18N.failed) || 'Download failed. Please try again.');
-                setTimeout(function() { showStatus(container, ''); }, 4000);
+                showTransientStatus(
+                    container,
+                    (window.OMEKA_EXE_DOWNLOAD_I18N && window.OMEKA_EXE_DOWNLOAD_I18N.failed)
+                        || 'Download failed. Please try again.'
+                );
             })
             .finally(function() {
                 activeOperations--;
