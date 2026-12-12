@@ -12,12 +12,22 @@
 (function() {
     'use strict';
 
-    var iframeEl = null;
-    var iframeReady = false;
-    var iframeLoadedMedia = null;
+    // One iframe at a time. Every field that used to be global mutable state
+    // (ready flag, media id, listeners, timers) belongs to this object, so a
+    // late message or timer from a disposed iframe cannot affect its successor.
+    var iframeState = null;
     var pendingExports = Object.create(null);
     var nextRequestId = 1;
     var disposeTimer = null;
+    var activeOperations = 0;
+    var busyCounts = new WeakMap();
+    var statusTimers = new WeakMap();
+
+    function cancellationError(message) {
+        var error = new Error(message);
+        error.cancelled = true;
+        return error;
+    }
 
     function getBasePath() {
         // Cut at the EARLIEST marker, not the first one in the list: on a site
@@ -39,101 +49,211 @@
         return getBasePath() + '/exelearning/export?media_id=' + encodeURIComponent(mediaId);
     }
 
-    function ensureIframe(mediaId) {
-        if (iframeEl && iframeLoadedMedia === mediaId) {
-            return Promise.resolve();
+    function settleIframe(state, ready, error) {
+        if (state.timer !== null) {
+            clearTimeout(state.timer);
+            state.timer = null;
         }
-        disposeIframe();
+        if (state.readyHandler) {
+            window.removeEventListener('message', state.readyHandler);
+            state.readyHandler = null;
+        }
+        if (state.errorHandler) {
+            state.el.removeEventListener('error', state.errorHandler);
+            state.errorHandler = null;
+        }
+        if (ready) {
+            if (state.settled) return;
+            state.settled = true;
+            state.ready = true;
+            state.resolve(state);
+            return;
+        }
+        // Never keep an unusable iframe cached: the next request must retry
+        // with a fresh element and a fresh readiness promise. A ready iframe
+        // also has to be removed when it is disposed later, so this part runs
+        // even when the readiness promise already settled.
+        state.disposed = true;
+        if (iframeState === state) {
+            iframeState = null;
+        }
+        if (state.el.parentNode) {
+            state.el.parentNode.removeChild(state.el);
+        }
+        if (!state.settled) {
+            state.settled = true;
+            state.reject(error || new Error('export iframe failed'));
+        }
+    }
 
-        return new Promise(function(resolve, reject) {
-            iframeEl = document.createElement('iframe');
-            iframeEl.setAttribute('aria-hidden', 'true');
-            iframeEl.setAttribute('tabindex', '-1');
-            iframeEl.setAttribute('title', 'eXeLearning export worker');
-            iframeEl.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;border:0;visibility:hidden;';
-            iframeEl.src = exportBootstrapUrl(mediaId);
-            iframeLoadedMedia = mediaId;
-            iframeReady = false;
+    function createIframe(mediaId) {
+        var state = {
+            el: document.createElement('iframe'),
+            mediaId: mediaId,
+            ready: false,
+            settled: false,
+            disposed: false,
+            timer: null,
+            readyHandler: null,
+            errorHandler: null,
+            resolve: null,
+            reject: null,
+            promise: null,
+        };
+        state.promise = new Promise(function(resolve, reject) {
+            state.resolve = resolve;
+            state.reject = reject;
+        });
+        // A dispose can reject before a caller has attached its handler.
+        state.promise.catch(function() {});
 
-            var readyHandler = function(event) {
-                if (event.source !== iframeEl.contentWindow) return;
-                var data = event.data || {};
-                // Only the bridge's own signal is safe: it is posted right
-                // before the bridge starts listening for OMEKA_REQUEST_EXPORT.
-                // The editor emits DOCUMENT_LOADED earlier, while the .elpx is
-                // still importing, and an export requested then is dropped.
-                if (data.type === 'exelearning-bridge-ready') {
-                    iframeReady = true;
-                    window.removeEventListener('message', readyHandler);
-                    resolve();
-                }
-            };
-            window.addEventListener('message', readyHandler);
-            iframeEl.addEventListener('error', function() {
-                window.removeEventListener('message', readyHandler);
-                reject(new Error('iframe failed to load'));
-            });
-            document.body.appendChild(iframeEl);
+        state.el.setAttribute('aria-hidden', 'true');
+        state.el.setAttribute('tabindex', '-1');
+        state.el.setAttribute('title', 'eXeLearning export worker');
+        state.el.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;border:0;visibility:hidden;';
+        state.el.src = exportBootstrapUrl(mediaId);
 
-            setTimeout(function() {
-                if (!iframeReady) {
-                    window.removeEventListener('message', readyHandler);
-                    reject(new Error('export iframe timeout'));
-                }
-            }, 60000);
+        state.readyHandler = function(event) {
+            if (state.settled) return;
+            if (event.source !== state.el.contentWindow) return;
+            if (event.origin !== window.location.origin) return;
+            var data = event.data || {};
+            // Only the bridge's own signal is safe: it is posted right before
+            // the bridge starts listening for OMEKA_REQUEST_EXPORT. The editor
+            // emits DOCUMENT_LOADED earlier, while the .elpx is still
+            // importing, and an export requested then is dropped.
+            if (data.type === 'exelearning-bridge-ready') {
+                settleIframe(state, true);
+            }
+        };
+        state.errorHandler = function() {
+            settleIframe(state, false, new Error('iframe failed to load'));
+        };
+        window.addEventListener('message', state.readyHandler);
+        state.el.addEventListener('error', state.errorHandler);
+        state.timer = setTimeout(function() {
+            settleIframe(state, false, new Error('export iframe timeout'));
+        }, 60000);
+        document.body.appendChild(state.el);
+        return state;
+    }
+
+    function ensureIframe(mediaId) {
+        // Reuse the same readiness promise while the iframe is loading: two
+        // downloads started together must wait for the same bridge-ready.
+        if (iframeState && iframeState.mediaId === mediaId) {
+            return iframeState.promise;
+        }
+        if (iframeState) {
+            disposeIframe(cancellationError('Export iframe replaced'));
+        }
+        iframeState = createIframe(mediaId);
+        return iframeState.promise;
+    }
+
+    function rejectPendingExports(reason) {
+        Object.keys(pendingExports).forEach(function(requestId) {
+            var pending = pendingExports[requestId];
+            delete pendingExports[requestId];
+            if (pending.timer !== null) {
+                clearTimeout(pending.timer);
+                pending.timer = null;
+            }
+            pending.reject(reason);
         });
     }
 
-    function disposeIframe() {
-        if (iframeEl && iframeEl.parentNode) {
-            iframeEl.parentNode.removeChild(iframeEl);
+    function disposeIframe(reason) {
+        if (disposeTimer) {
+            clearTimeout(disposeTimer);
+            disposeTimer = null;
         }
-        iframeEl = null;
-        iframeReady = false;
-        iframeLoadedMedia = null;
-        pendingExports = Object.create(null);
+        var state = iframeState;
+        iframeState = null;
+        if (state) {
+            settleIframe(state, false, reason || cancellationError('Export iframe disposed'));
+        }
+        rejectPendingExports(reason || cancellationError('Export iframe disposed'));
     }
 
     function scheduleDispose() {
-        if (disposeTimer) clearTimeout(disposeTimer);
-        disposeTimer = setTimeout(disposeIframe, 60000);
+        if (disposeTimer) {
+            clearTimeout(disposeTimer);
+        }
+        disposeTimer = setTimeout(function() {
+            disposeTimer = null;
+            // An idle timer must never abort an export that is still running
+            // or an iframe that is still being prepared.
+            if (activeOperations > 0 || Object.keys(pendingExports).length > 0) {
+                return;
+            }
+            disposeIframe(cancellationError('Export iframe idle timeout'));
+        }, 60000);
     }
 
     window.addEventListener('message', function(event) {
-        if (!iframeEl || event.source !== iframeEl.contentWindow) return;
+        var state = iframeState;
+        if (!state || event.source !== state.el.contentWindow) return;
+        // The export iframe is same-origin. A message from another origin is
+        // never a valid export response, even if the request id matches.
+        if (event.origin !== window.location.origin) return;
+
         var data = event.data || {};
         var requestId = data.requestId;
         if (!requestId || !pendingExports[requestId]) return;
         var pending = pendingExports[requestId];
-        delete pendingExports[requestId];
 
-        if (data.type === 'OMEKA_EXPORT_FILE' && data.bytes) {
+        if (data.type === 'OMEKA_EXPORT_FILE') {
+            if (!isExportBytes(data.bytes)) {
+                delete pendingExports[requestId];
+                if (pending.timer !== null) clearTimeout(pending.timer);
+                pending.reject(new Error('Malformed export response'));
+                return;
+            }
+            delete pendingExports[requestId];
+            if (pending.timer !== null) clearTimeout(pending.timer);
             pending.resolve({ bytes: data.bytes, filename: data.filename, mimeType: data.mimeType });
-        } else if (data.type === 'OMEKA_REQUEST_EXPORT_ERROR' || data.error) {
+            return;
+        }
+        if (data.type === 'OMEKA_REQUEST_EXPORT_ERROR') {
+            delete pendingExports[requestId];
+            if (pending.timer !== null) clearTimeout(pending.timer);
             pending.reject(new Error(data.error || 'Export failed'));
         }
+        // Any other message type is unrelated: leave the request pending so
+        // its own response or timeout can still settle it.
     });
 
-    function requestExport(format) {
+    function isExportBytes(bytes) {
+        // The bridge sends blob.arrayBuffer(). Compare the cross-realm tag
+        // rather than using instanceof: in the Node VM tests the ArrayBuffer
+        // is created in the test realm, and instanceof would reject it there
+        // even though it is a real ArrayBuffer in the browser.
+        return Object.prototype.toString.call(bytes) === '[object ArrayBuffer]';
+    }
+
+    function requestExport(format, state) {
         return new Promise(function(resolve, reject) {
-            if (!iframeEl || !iframeReady || !iframeEl.contentWindow) {
-                reject(new Error('Editor iframe not ready'));
+            if (!state || state !== iframeState || !state.ready || state.disposed
+                || !state.el.contentWindow) {
+                reject(cancellationError('Export iframe is no longer current'));
                 return;
             }
             var requestId = 'exe-' + (nextRequestId++);
-            pendingExports[requestId] = { resolve: resolve, reject: reject };
+            var pending = { resolve: resolve, reject: reject, timer: null };
+            pending.timer = setTimeout(function() {
+                if (pendingExports[requestId] !== pending) return;
+                delete pendingExports[requestId];
+                pending.timer = null;
+                reject(new Error('Export timed out'));
+            }, 120000);
+            pendingExports[requestId] = pending;
             // The export iframe is same-origin; target it explicitly rather
             // than '*' so the request can never reach a cross-origin document.
-            iframeEl.contentWindow.postMessage(
+            state.el.contentWindow.postMessage(
                 { type: 'OMEKA_REQUEST_EXPORT', requestId: requestId, data: { format: format } },
                 window.location.origin
             );
-            setTimeout(function() {
-                if (pendingExports[requestId]) {
-                    delete pendingExports[requestId];
-                    reject(new Error('Export timed out'));
-                }
-            }, 120000);
         });
     }
 
@@ -157,10 +277,23 @@
         document.body.removeChild(link);
     }
 
-    function setBusy(container, busy) {
+    // Busy is a count, not a flag: overlapping downloads on the same
+    // container must not let the first finisher clear the state of the last.
+    function beginBusy(container) {
         if (!container) return;
-        if (busy) container.setAttribute('data-busy', '1');
-        else container.removeAttribute('data-busy');
+        busyCounts.set(container, (busyCounts.get(container) || 0) + 1);
+        container.setAttribute('data-busy', '1');
+    }
+
+    function endBusy(container) {
+        if (!container) return;
+        var remaining = (busyCounts.get(container) || 1) - 1;
+        if (remaining > 0) {
+            busyCounts.set(container, remaining);
+            return;
+        }
+        busyCounts.delete(container);
+        container.removeAttribute('data-busy');
     }
 
     /**
@@ -189,7 +322,7 @@
             linkDownload(elpUrl, elpxName);
             return Promise.resolve();
         }
-        setBusy(container, true);
+        beginBusy(container);
         return window.fetch(elpUrl, { credentials: 'same-origin' })
             .then(function(resp) {
                 if (!resp.ok) {
@@ -205,7 +338,7 @@
                 linkDownload(elpUrl, elpxName);
             })
             .finally(function() {
-                setBusy(container, false);
+                endBusy(container);
             });
     }
 
@@ -266,6 +399,18 @@
         existing.textContent = message;
     }
 
+    function showTransientStatus(container, message) {
+        var previous = statusTimers.get(container);
+        if (previous) {
+            clearTimeout(previous);
+        }
+        showStatus(container, message);
+        statusTimers.set(container, setTimeout(function() {
+            statusTimers.delete(container);
+            showStatus(container, '');
+        }, 4000));
+    }
+
     function closeAllMenus() {
         var open = document.querySelectorAll('.exelearning-download__menu[data-open="1"]');
         open.forEach(function(menu) {
@@ -300,6 +445,14 @@
             return;
         }
 
+        // Delegated clicks can land on a nested element of a disabled item,
+        // so test the closest disabled ancestor rather than the target only.
+        if (target.closest('.exelearning-download__item--disabled')) {
+            event.preventDefault();
+            closeAllMenus();
+            return;
+        }
+
         var format = target.getAttribute('data-format');
         var suffix = target.getAttribute('data-suffix') || '';
         var mediaId = parseInt(container.getAttribute('data-media-id'), 10);
@@ -318,22 +471,42 @@
             return;
         }
 
-        setBusy(container, true);
+        // A new export owns the iframe again: cancel a pending idle disposal.
+        if (disposeTimer) {
+            clearTimeout(disposeTimer);
+            disposeTimer = null;
+        }
+        activeOperations++;
+        beginBusy(container);
 
-        ensureIframe(mediaId)
-            .then(function() { return requestExport(format); })
+        var preparation;
+        try {
+            preparation = ensureIframe(mediaId);
+        } catch (error) {
+            preparation = Promise.reject(error);
+        }
+        preparation
+            .then(function(state) { return requestExport(format, state); })
             .then(function(result) {
                 var mime = result.mimeType || (format === 'epub3' ? 'application/epub+zip' : 'application/zip');
                 var blob = new Blob([result.bytes], { type: mime });
                 triggerDownload(blob, slug + suffix);
             })
             .catch(function(err) {
+                // A request superseded by another media is expected noise.
+                if (err && err.cancelled) {
+                    return;
+                }
                 console.error('[omeka-exe-download]', err);
-                showStatus(container, (window.OMEKA_EXE_DOWNLOAD_I18N && window.OMEKA_EXE_DOWNLOAD_I18N.failed) || 'Download failed. Please try again.');
-                setTimeout(function() { showStatus(container, ''); }, 4000);
+                showTransientStatus(
+                    container,
+                    (window.OMEKA_EXE_DOWNLOAD_I18N && window.OMEKA_EXE_DOWNLOAD_I18N.failed)
+                        || 'Download failed. Please try again.'
+                );
             })
             .finally(function() {
-                setBusy(container, false);
+                activeOperations--;
+                endBusy(container);
                 if (!container.querySelector('.exelearning-download__status')) {
                     showStatus(container, '');
                 }

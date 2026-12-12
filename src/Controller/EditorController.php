@@ -23,15 +23,33 @@ class EditorController extends AbstractActionController
     /** @var StylesService|null */
     protected $stylesService;
 
+    /** @var callable */
+    private $editorAvailable;
+
     /**
-     * @param ElpFileService    $elpService
+     * @param ElpFileService     $elpService
      * @param StylesService|null $stylesService Optional — when absent the
      *        editor bootstrap omits the themeRegistryOverride payload.
+     * @param callable|null      $editorAvailable Optional check used instead of
+     *        the static EditorBundle::isAvailable(), so tests can exercise both
+     *        branches without a built editor bundle.
      */
-    public function __construct(ElpFileService $elpService, ?StylesService $stylesService = null)
-    {
+    public function __construct(
+        ElpFileService $elpService,
+        ?StylesService $stylesService = null,
+        ?callable $editorAvailable = null
+    ) {
         $this->elpService = $elpService;
         $this->stylesService = $stylesService;
+        $this->editorAvailable = $editorAvailable
+            ?? static function (): bool {
+                return EditorBundle::isAvailable();
+            };
+    }
+
+    private function isEditorAvailable(): bool
+    {
+        return (bool) call_user_func($this->editorAvailable);
     }
 
     /**
@@ -73,7 +91,7 @@ class EditorController extends AbstractActionController
             return $this->redirect()->toRoute('admin');
         }
 
-        if (!EditorBundle::isAvailable()) {
+        if (!$this->isEditorAvailable()) {
             // The editor ships inside the module package and is never
             // downloaded at runtime (ADR-28-01).
             $this->messenger()->addWarning(
@@ -265,7 +283,7 @@ class EditorController extends AbstractActionController
             return $response;
         }
 
-        if (!EditorBundle::isAvailable()) {
+        if (!$this->isEditorAvailable()) {
             $response = $this->getResponse();
             $response->setStatusCode(503);
             $response->setContent('The bundled eXeLearning editor is not available.');

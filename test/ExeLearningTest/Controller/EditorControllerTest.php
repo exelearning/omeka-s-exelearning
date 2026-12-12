@@ -392,7 +392,31 @@ class EditorControllerTest extends TestCase
 
         $result = $this->controller->editAction();
 
-        // Should redirect when user not allowed
+        // Should redirect when user not allowed, without building the editor.
+        $this->assertInstanceOf(\Laminas\Http\Response::class, $result);
+        $this->assertNotInstanceOf(ViewModel::class, $result);
+        $this->assertEquals(302, $result->getStatusCode());
+    }
+
+    public function testEditActionRedirectsWhenApiDeniesPermission(): void
+    {
+        $identity = new class {
+            public function getId(): int { return 1; }
+            public function getName(): string { return 'Test User'; }
+        };
+        $this->controller->setIdentity($identity);
+        $this->controller->setRouteParams(['id' => '123']);
+        $this->controller->setApiManager(new class {
+            public function read(string $resource, $id)
+            {
+                throw new \Omeka\Api\Exception\PermissionDeniedException('denied');
+            }
+        });
+
+        $result = $this->controller->editAction();
+
+        $this->assertInstanceOf(\Laminas\Http\Response::class, $result);
+        $this->assertNotInstanceOf(ViewModel::class, $result);
         $this->assertEquals(302, $result->getStatusCode());
     }
 
@@ -779,5 +803,287 @@ class EditorControllerTest extends TestCase
         // The preview token must NOT share the default form-token namespace, so
         // the form token's 5-minute container-global expiry cannot wipe it.
         $this->assertSame('exelearning_preview', \ExeLearning\Controller\PreviewCsrf::NAME);
+    }
+
+    // =========================================================================
+    // exportAction() - anonymous export bootstrap
+    // =========================================================================
+
+    public function testExportActionRejectsMissingMediaId(): void
+    {
+        $this->controller->setQueryParams([]);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertInstanceOf(\Laminas\Http\Response::class, $result);
+        $this->assertSame(400, $result->getStatusCode());
+        $this->assertSame('Missing media_id', $result->getContent());
+    }
+
+    public function testExportActionRejectsNonNumericMediaIdAsMissing(): void
+    {
+        $this->controller->setQueryParams(['media_id' => 'abc']);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(400, $result->getStatusCode());
+        $this->assertSame('Missing media_id', $result->getContent());
+    }
+
+    public function testExportActionReturns404ForUnknownMedia(): void
+    {
+        $this->controller->setQueryParams(['media_id' => '123']);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(404, $result->getStatusCode());
+        $this->assertSame('Media not found', $result->getContent());
+    }
+
+    public function testExportActionRejectsNonExeLearningMedia(): void
+    {
+        $media = new \Omeka\Api\Representation\MediaRepresentation(
+            'http://example.com/files/original/document.pdf',
+            'Test PDF',
+            'document.pdf',
+            123
+        );
+        $this->controller->addMedia(123, $media);
+        $this->controller->setQueryParams(['media_id' => '123']);
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(400, $result->getStatusCode());
+        $this->assertSame('Not an eXeLearning file', $result->getContent());
+    }
+
+    public function testExportActionHidesPermissionFailuresBehindNotFound(): void
+    {
+        $this->controller->setQueryParams(['media_id' => '123']);
+        $this->controller->setApiManager(new class {
+            public function read(string $resource, $id)
+            {
+                throw new \Omeka\Api\Exception\PermissionDeniedException('denied');
+            }
+        });
+
+        $result = $this->controller->exportAction();
+
+        $this->assertSame(404, $result->getStatusCode());
+        $this->assertSame('Media not found', $result->getContent());
+    }
+
+    // =========================================================================
+    // Deterministic bootstrap configuration through the editor-availability seam
+    // =========================================================================
+
+    private function controllerWithEditor(bool $available, $styles = null): EditorController
+    {
+        return new EditorController(
+            $this->elpService,
+            $styles,
+            static function () use ($available): bool {
+                return $available;
+            }
+        );
+    }
+
+    private function makeRequest(
+        string $scheme,
+        string $host,
+        ?int $port,
+        string $path,
+        string $basePath = ''
+    ): object {
+        return new class($scheme, $host, $port, $path, $basePath) {
+            private string $scheme;
+            private string $host;
+            private ?int $port;
+            private string $path;
+            private string $basePath;
+
+            public function __construct(string $scheme, string $host, ?int $port, string $path, string $basePath)
+            {
+                $this->scheme = $scheme;
+                $this->host = $host;
+                $this->port = $port;
+                $this->path = $path;
+                $this->basePath = $basePath;
+            }
+
+            public function getUri()
+            {
+                return new class($this->scheme, $this->host, $this->port, $this->path) {
+                    private string $scheme;
+                    private string $host;
+                    private ?int $port;
+                    private string $path;
+
+                    public function __construct(string $scheme, string $host, ?int $port, string $path)
+                    {
+                        $this->scheme = $scheme;
+                        $this->host = $host;
+                        $this->port = $port;
+                        $this->path = $path;
+                    }
+
+                    public function getScheme(): string { return $this->scheme; }
+                    public function getHost(): string { return $this->host; }
+                    public function getPort(): ?int { return $this->port; }
+                    public function getPath(): string { return $this->path; }
+                };
+            }
+
+            public function getBasePath(): string
+            {
+                return $this->basePath;
+            }
+        };
+    }
+
+    private function elpxMedia(int $id = 123): \Omeka\Api\Representation\MediaRepresentation
+    {
+        return new \Omeka\Api\Representation\MediaRepresentation(
+            'https://example.com/files/original/project.elpx',
+            'Test ELPX',
+            'project.elpx',
+            $id
+        );
+    }
+
+    private function authenticatedUser(): object
+    {
+        return new class {
+            public function getId(): int { return 7; }
+            public function getName(): string { return 'Teacher'; }
+        };
+    }
+
+    public function testEditActionRedirectsWhenTheEditorBundleIsUnavailable(): void
+    {
+        $controller = $this->controllerWithEditor(false);
+        $controller->setIdentity($this->authenticatedUser());
+        $controller->setRouteParams(['id' => '123']);
+        $controller->addMedia(123, $this->elpxMedia());
+        $controller->setRequest($this->makeRequest('https', 'example.com', null, '/admin/exelearning/editor/edit/123'));
+
+        $result = $controller->editAction();
+
+        $this->assertInstanceOf(\Laminas\Http\Response::class, $result);
+        $this->assertEquals(302, $result->getStatusCode());
+    }
+
+    public function testEditActionBuildsTheEditorBootstrapConfiguration(): void
+    {
+        $controller = $this->controllerWithEditor(true);
+        $controller->setIdentity($this->authenticatedUser());
+        $controller->setRouteParams(['id' => '123']);
+        $controller->addMedia(123, $this->elpxMedia());
+        $controller->setRequest($this->makeRequest(
+            'https',
+            'example.com',
+            null,
+            '/omeka-s/admin/exelearning/editor/edit/123'
+        ));
+
+        $result = $controller->editAction();
+
+        $this->assertInstanceOf(ViewModel::class, $result);
+        $this->assertSame('exelearning/editor-bootstrap', $result->getTemplate());
+        $this->assertTrue($result->isTerminal());
+        $config = $result->getVariable('config');
+        $this->assertSame('OmekaS', $config['mode']);
+        $this->assertSame(123, $config['mediaId']);
+        $this->assertSame('https://example.com/files/original/project.elpx', $config['elpUrl']);
+        $this->assertSame('omeka-media-123', $config['projectId']);
+        $this->assertSame('https://example.com/omeka-s/api/exelearning/save/123', $config['saveEndpoint']);
+        $this->assertSame('https://example.com/omeka-s/modules/ExeLearning/dist/static', $config['editorBaseUrl']);
+        $this->assertNotSame('', $config['csrfToken']);
+        $this->assertSame('en', $config['locale']);
+        $this->assertSame('Teacher', $config['userName']);
+        $this->assertSame(7, $config['userId']);
+        $this->assertArrayHasKey('saveButton', $config['i18n']);
+        $this->assertSame(
+            ['disabledBuiltins', 'uploaded', 'blockImportInstall', 'fallbackTheme'],
+            array_keys($result->getVariable('themeRegistryOverride'))
+        );
+    }
+
+    public function testEditActionUsesTheStylesRegistryWhenAvailable(): void
+    {
+        $styles = $this->createMock(\ExeLearning\Service\StylesService::class);
+        $styles->expects($this->once())
+            ->method('buildThemeRegistryOverride')
+            ->with('https://example.com')
+            ->willReturn(['disabledBuiltins' => ['x'], 'uploaded' => [], 'blockImportInstall' => true, 'fallbackTheme' => 'base']);
+        $controller = $this->controllerWithEditor(true, $styles);
+        $controller->setIdentity($this->authenticatedUser());
+        $controller->setRouteParams(['id' => '123']);
+        $controller->addMedia(123, $this->elpxMedia());
+        $controller->setRequest($this->makeRequest('https', 'example.com', null, '/admin/exelearning/editor/edit/123'));
+
+        $result = $controller->editAction();
+
+        $this->assertInstanceOf(ViewModel::class, $result);
+        $this->assertSame(['x'], $result->getVariable('themeRegistryOverride')['disabledBuiltins']);
+    }
+
+    public function testEditActionOmitsDefaultPortsAndKeepsNonStandardOnes(): void
+    {
+        foreach ([[80, 'http'], [8080, 'http'], [443, 'https'], [8443, 'https']] as [$port, $scheme]) {
+            $controller = $this->controllerWithEditor(true);
+            $controller->setIdentity($this->authenticatedUser());
+            $controller->setRouteParams(['id' => '123']);
+            $controller->addMedia(123, $this->elpxMedia());
+            $controller->setRequest($this->makeRequest($scheme, 'example.com', $port, '/admin/exelearning/editor/edit/123'));
+
+            $result = $controller->editAction();
+            $editorBaseUrl = $result->getVariable('config')['editorBaseUrl'];
+            $default = ($scheme === 'http' && $port === 80) || ($scheme === 'https' && $port === 443);
+            $this->assertSame(
+                $default ? "{$scheme}://example.com/modules/ExeLearning/dist/static"
+                         : "{$scheme}://example.com:{$port}/modules/ExeLearning/dist/static",
+                $editorBaseUrl
+            );
+        }
+    }
+
+    public function testExportActionReturns503WhenTheEditorBundleIsUnavailable(): void
+    {
+        $controller = $this->controllerWithEditor(false);
+        $controller->addMedia(123, $this->elpxMedia());
+        $controller->setQueryParams(['media_id' => '123']);
+        $controller->setRequest($this->makeRequest('https', 'example.com', null, '/exelearning/export', '/omeka-s'));
+
+        $result = $controller->exportAction();
+
+        $this->assertSame(503, $result->getStatusCode());
+        $this->assertSame('The bundled eXeLearning editor is not available.', $result->getContent());
+    }
+
+    public function testExportActionBuildsAnAnonymousExportOnlyConfiguration(): void
+    {
+        $controller = $this->controllerWithEditor(true);
+        $controller->addMedia(123, $this->elpxMedia());
+        $controller->setQueryParams(['media_id' => '123']);
+        $controller->setRequest($this->makeRequest('https', 'example.com', null, '/exelearning/export', '/omeka-s'));
+
+        $result = $controller->exportAction();
+
+        $this->assertInstanceOf(ViewModel::class, $result);
+        $this->assertSame('exelearning/editor-bootstrap', $result->getTemplate());
+        $this->assertTrue($result->isTerminal());
+        $config = $result->getVariable('config');
+        $this->assertSame('OmekaSExport', $config['mode']);
+        $this->assertSame(123, $config['mediaId']);
+        $this->assertSame('https://example.com/files/original/project.elpx', $config['elpUrl']);
+        $this->assertSame('omeka-export-123', $config['projectId']);
+        $this->assertSame('https://example.com/omeka-s/modules/ExeLearning/dist/static', $config['editorBaseUrl']);
+        $this->assertTrue($config['exportOnly']);
+        // Anonymous export must not leak the save endpoint, CSRF token or user data.
+        $this->assertArrayNotHasKey('saveEndpoint', $config);
+        $this->assertArrayNotHasKey('csrfToken', $config);
+        $this->assertArrayNotHasKey('userName', $config);
+        $this->assertArrayNotHasKey('userId', $config);
     }
 }

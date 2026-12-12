@@ -147,3 +147,23 @@ jobs:
           name: coverage-report
           path: artifacts/coverage/html/
           retention-days: 30
+
+  # The module-owned browser scripts have no build step and no npm
+  # dependencies: the native Node.js test runner executes them in a DOM double.
+  javascript_tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Run JavaScript tests
+        run: make test-js

@@ -134,7 +134,21 @@ class ZipSafetyTest extends TestCase
             'phtm script' => ['assets/shell.phtm'],
             'phps source' => ['assets/shell.phps'],
             'phpt test' => ['assets/shell.phpt'],
+            'php3 script' => ['assets/shell.php3'],
+            'php4 script' => ['assets/shell.php4'],
+            'php5 script' => ['assets/shell.php5'],
+            'php7 script' => ['assets/shell.php7'],
+            'php8 script' => ['assets/shell.php8'],
+            'shtml script' => ['assets/shell.shtml'],
             'cgi script' => ['assets/run.cgi'],
+            'perl script' => ['assets/run.pl'],
+            'python script' => ['assets/run.py'],
+            'asp script' => ['assets/run.asp'],
+            'aspx script' => ['assets/run.aspx'],
+            'jsp script' => ['assets/run.jsp'],
+            'jspx script' => ['assets/run.jspx'],
+            'php trailing tab' => ['file.php' . "\t"],
+            'php trailing newline' => ['file.php' . "\n"],
             // Extension smuggling: PHP family in any position, trailing dot/space.
             'php double ext' => ['shell.php.txt'],
             'php mid ext upper' => ['assets/x.PHP.png'],
@@ -164,7 +178,10 @@ class ZipSafetyTest extends TestCase
             // Regression guards: PHP-family-only policy must not over-block these.
             'polish png' => ['flags/pl.png'],
             'python svg' => ['icons/py.svg'],
+            'perl png' => ['icons/chart.pl.png'],
+            'python txt' => ['notes/py.txt'],
             'cgi double ext' => ['assets/shell.cgi.txt'],
+            'asp double ext' => ['assets/shell.asp.txt'],
             'minified js' => ['assets/jquery.min.js'],
         ];
     }
@@ -324,6 +341,52 @@ class ZipSafetyTest extends TestCase
 
         $this->assertFileExists($dest . '/small.txt');
         $this->assertSame(100, strlen((string) file_get_contents($dest . '/small.txt')));
+    }
+
+    public function testExtractAllowsExactlyTheMaximumEntryCount(): void
+    {
+        $zip = $this->makeZip(['a.txt' => '1', 'b.txt' => '2']);
+        $dest = $this->tmpRoot . '/out';
+
+        ZipSafety::extractFile($zip, $dest, 2);
+
+        $this->assertFileExists($dest . '/a.txt');
+        $this->assertFileExists($dest . '/b.txt');
+    }
+
+    public function testExtractAllowsExactlyTheMaximumTotalBytes(): void
+    {
+        $zip = $this->makeZip(['exact.bin' => str_repeat('x', 100)]);
+        $dest = $this->tmpRoot . '/out';
+
+        ZipSafety::extractFile($zip, $dest, ZipSafety::DEFAULT_MAX_FILES, 100);
+
+        $this->assertSame(100, strlen((string) file_get_contents($dest . '/exact.bin')));
+    }
+
+    public function testExtractWritesZeroByteEntries(): void
+    {
+        $zip = $this->makeZip(['empty.txt' => '']);
+        $dest = $this->tmpRoot . '/out';
+
+        ZipSafety::extractFile($zip, $dest);
+
+        $this->assertFileExists($dest . '/empty.txt');
+        $this->assertSame('', file_get_contents($dest . '/empty.txt'));
+    }
+
+    public function testExtractWithPrefixSkipsNamesThatOnlyShareThePrefixText(): void
+    {
+        $zip = $this->makeZip([
+            'theme/style.css' => 'a{}',
+            'theme-other/style.css' => 'b{}',
+        ]);
+        $dest = $this->tmpRoot . '/out';
+
+        ZipSafety::extractFile($zip, $dest, ZipSafety::DEFAULT_MAX_FILES, ZipSafety::DEFAULT_MAX_TOTAL_BYTES, 'theme/');
+
+        $this->assertFileExists($dest . '/style.css');
+        $this->assertDirectoryDoesNotExist($dest . '/theme-other');
     }
 
     public function testExtractCreatesNestedDirectories(): void
