@@ -900,6 +900,24 @@ class ModuleTest extends TestCase
         $this->assertSame($data, $entity->data);
     }
 
+    public function testAMediaWhoseDataIsATextKeepsIt(): void
+    {
+        $entity = new FakeMediaEntity('course.elpx', 44, 'text');
+        $module = new TestableModule();
+
+        $module->handleMediaHydrate(new Event('api.hydrate.post', null, [
+            'entity' => $entity,
+            'request' => new FakeApiRequest([], Request::CREATE),
+        ]));
+        $this->assertSame('text', $entity->data);
+
+        $module->handleMediaHydrate(new Event('api.hydrate.post', null, [
+            'entity' => $entity,
+            'request' => new FakeApiRequest(['exelearning_teacher_mode_visible' => '1']),
+        ]));
+        $this->assertSame(['text', 'exelearning_teacher_mode_visible' => '1'], $entity->data);
+    }
+
     public function testHandleMediaHydrateNoLongerClaimsPlainZipUploads(): void
     {
         // file_renderers/media_renderers aliases are one namespace shared by

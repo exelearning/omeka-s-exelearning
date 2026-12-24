@@ -729,6 +729,41 @@ class ElpFileServiceTest extends TestCase
         $this->assertSame('1', $entity->data['exelearning_processed']);
     }
 
+    public function testProcessingRecordsItsFolderWhenTheDataIsNotAnArray(): void
+    {
+        // Omeka stores any JSON value sent as the data of a new media.
+        $this->createTestZip($this->filesPath . '/original/text.elpx', [
+            'index.html' => '<html></html>',
+        ]);
+        $entity = new class {
+            /** @var mixed */
+            public $data = 'text';
+
+            public function getData()
+            {
+                return $this->data;
+            }
+
+            public function setData($data): void
+            {
+                $this->data = $data;
+            }
+        };
+        $service = new ElpFileService(
+            new ApiManager(),
+            new RecordingEntityManager($entity),
+            $this->testDir . '/exelearning',
+            $this->filesPath
+        );
+
+        $result = $service->processUploadedFile(
+            new MediaRepresentation('http://e/t.elpx', 'T', 'text.elpx', 9, [])
+        );
+
+        $this->assertSame($result['hash'], $entity->data['exelearning_extracted_hash']);
+        $this->assertSame('1', $entity->data['exelearning_processed']);
+    }
+
     // =========================================================================
     // isTeacherModeVisible() tests
     // =========================================================================

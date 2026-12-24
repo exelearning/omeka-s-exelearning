@@ -638,7 +638,7 @@ JS
                     $visible = !in_array((string) $rawValue, ['0', 'false', 'no', 'off', ''], true);
 
                     if (method_exists($entity, 'getData') && method_exists($entity, 'setData')) {
-                        $data = $entity->getData() ?? [];
+                        $data = (array) $entity->getData();
                         $data['exelearning_teacher_mode_visible'] = $visible ? '1' : '0';
                         $entity->setData($data);
                     }

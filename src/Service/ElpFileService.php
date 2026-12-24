@@ -657,8 +657,8 @@ HTACCESS;
             return;
         }
 
-        // Merge with existing data
-        $existingData = $mediaEntity->getData() ?? [];
+        // Merge with existing data, which can be null or any other JSON value
+        $existingData = (array) $mediaEntity->getData();
         $this->log('info', sprintf('Existing data: %s', json_encode($existingData)));
 
         $newData = array_merge($existingData, $data);
