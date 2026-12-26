@@ -78,6 +78,10 @@ final class ZipSafety
         $normalized = str_replace('\\', '/', $name);
         $slash = strrpos($normalized, '/');
         $basename = $slash === false ? $normalized : substr($normalized, $slash + 1);
+        // No common file system can store a longer name.
+        if (strlen($basename) > 255) {
+            return true;
+        }
         // On Windows "shell.php::$DATA" is the file shell.php; elsewhere "x:shell.php" ends in .php. Check each part.
         if (strpos($basename, ':') !== false) {
             foreach (explode(':', $basename) as $part) {
@@ -108,7 +112,8 @@ final class ZipSafety
             'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'pht', 'phtm', 'phtml', 'phps', 'phpt',
             'phar', 'shtml', 'shtm', 'stm',
         ];
-        foreach (explode('.', $stripped) as $part) {
+        // The first part is the name itself: a page titled "PHP" is html/php.html.
+        foreach (array_slice(explode('.', $stripped), 1) as $part) {
             if (in_array(trim($part), $phpFamily, true)) {
                 return true;
             }
@@ -117,7 +122,7 @@ final class ZipSafety
         // Other server-executable extensions are matched as the final extension only.
         $finalExtensions = array_merge(
             $phpFamily,
-            ['cgi', 'fcgi', 'pl', 'py', 'asp', 'aspx', 'ashx', 'asmx', 'jsp', 'jspx']
+            ['cgi', 'fcgi', 'pl', 'py', 'asp', 'aspx', 'ashx', 'asmx', 'asa', 'cshtml', 'vbhtml', 'svc', 'jsp', 'jspx']
         );
         $dot = strrpos($stripped, '.');
         if ($dot !== false) {
