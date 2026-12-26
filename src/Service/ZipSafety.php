@@ -10,7 +10,7 @@ use ZipArchive;
  *
  * Replaces blind ZipArchive::extractTo() — which is not a guaranteed security
  * boundary across libzip builds — with an entry-by-entry extractor that:
- *  - rejects zip-slip entries (traversal, absolute, backslash, stream-wrapper),
+ *  - rejects zip-slip entries (traversal, absolute, backslash, drive, NUL, stream-wrapper),
  *  - confines every write inside the destination directory,
  *  - caps the folders it creates, and
  *  - caps the entry count and the *actual* decompressed byte count to defuse
@@ -40,6 +40,10 @@ final class ZipSafety
             return true;
         }
         if (strpos($name, '/') === 0) {
+            return true;
+        }
+        // A Windows drive, and a NUL byte, where some systems cut the name.
+        if (preg_match('#^[a-zA-Z]:|\x00#', $name)) {
             return true;
         }
         if (preg_match('#^[a-zA-Z][a-zA-Z0-9+.-]*://#', $name)) {

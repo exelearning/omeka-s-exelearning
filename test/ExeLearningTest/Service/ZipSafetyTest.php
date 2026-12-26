@@ -102,6 +102,23 @@ class ZipSafetyTest extends TestCase
         ];
     }
 
+    /**
+     * The table is corpus/entry-names.json of https://github.com/ateeducacion/elpx-test-corpus, v0.6.0.
+     * PATH_TOO_DEEP is left out: extract() limits the folders it creates instead.
+     */
+    public function testEntryFiltersAgreeWithTheCorpus(): void
+    {
+        $names = json_decode(file_get_contents(__DIR__ . '/../../fixtures/entry-names.json'), true)['names'];
+        $this->assertNotEmpty($names);
+        foreach ($names as $n) {
+            if ($n['refuse'] === 'PATH_TOO_DEEP') {
+                continue;
+            }
+            $refused = ZipSafety::isUnsafeEntry($n['name']) || ZipSafety::isForbiddenEntry($n['name']);
+            $this->assertSame($n['refuse'] !== null, $refused, json_encode($n));
+        }
+    }
+
     // ------------------------------------------------------------------
     // isForbiddenEntry()
     // ------------------------------------------------------------------
