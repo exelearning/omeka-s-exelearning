@@ -172,6 +172,14 @@ class ZipSafetyTest extends TestCase
             'php trailing dot' => ['file.php.'],
             'php trailing space' => ['file.php '],
             'php backslash dir' => ['folder\\shell.PHP'],
+            // NTFS streams: Windows writes these to the file before the colon.
+            'php stream' => ['shell.php::$DATA'],
+            'htaccess stream' => ['.htaccess::$DATA'],
+            'php named stream' => ['shell.php:x.jpg'],
+            'ashx handler' => ['assets/run.ashx'],
+            'asmx service' => ['assets/run.asmx'],
+            'fcgi script' => ['assets/run.fcgi'],
+            'stm include' => ['assets/run.stm'],
         ];
     }
 

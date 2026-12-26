@@ -78,7 +78,8 @@ final class ZipSafety
         $normalized = str_replace('\\', '/', $name);
         $slash = strrpos($normalized, '/');
         $basename = $slash === false ? $normalized : substr($normalized, $slash + 1);
-        $lower = strtolower($basename);
+        // On Windows "shell.php::$DATA" is the file shell.php: compare what goes before the colon.
+        $lower = strtolower(explode(':', $basename)[0]);
         // Strip trailing dots/whitespace that some servers ignore.
         $stripped = rtrim($lower, " \t\n\r\0\x0B.");
 
@@ -108,7 +109,7 @@ final class ZipSafety
         // Other server-executable extensions are matched as the final extension only.
         $finalExtensions = array_merge(
             $phpFamily,
-            ['cgi', 'pl', 'py', 'asp', 'aspx', 'jsp', 'jspx']
+            ['cgi', 'fcgi', 'pl', 'py', 'asp', 'aspx', 'ashx', 'asmx', 'jsp', 'jspx', 'shtm', 'stm']
         );
         $dot = strrpos($stripped, '.');
         if ($dot !== false) {
