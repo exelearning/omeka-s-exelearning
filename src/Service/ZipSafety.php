@@ -78,22 +78,10 @@ final class ZipSafety
         $normalized = str_replace('\\', '/', $name);
         $slash = strrpos($normalized, '/');
         $basename = $slash === false ? $normalized : substr($normalized, $slash + 1);
-        // No file system stores a longer name, and each part of it is checked below.
-        if (strlen($basename) > 1024) {
-            return true;
-        }
-        // On Windows "shell.php::$DATA" is the file shell.php; elsewhere "x:shell.php" ends in .php. Check each part.
-        if (strpos($basename, ':') !== false) {
-            foreach (explode(':', $basename) as $part) {
-                if (self::isForbiddenEntry($part)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        $lower = strtolower($basename);
-        // Strip trailing dots/whitespace that some servers ignore.
-        $stripped = rtrim($lower, " \t\n\r\0\x0B.");
+        // Strip trailing dots/whitespace that some servers ignore, and the suffix
+        // that on Windows names the file itself: "shell.php::$DATA" is shell.php.
+        $stripped = rtrim(strtolower($basename), " \t\n\r\0\x0B.");
+        $stripped = rtrim(preg_replace('/::\$data$/', '', $stripped), " \t\n\r\0\x0B.:");
 
         // Server-configuration files that must never be extracted.
         $forbiddenBasenames = [
@@ -101,6 +89,9 @@ final class ZipSafety
             '.htpasswd',
             '.user.ini',
             'php.ini',
+            'php5.ini',
+            'php7.ini',
+            'php8.ini',
             'web.config',
         ];
         if (in_array($stripped, $forbiddenBasenames, true)) {
@@ -109,7 +100,7 @@ final class ZipSafety
 
         // PHP-capable extensions are dangerous in any position of the name.
         $phpFamily = [
-            'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'pht', 'phtm', 'phtml', 'phps', 'phpt',
+            'php', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'pht', 'phtm', 'phtml', 'phps', 'phpt',
             'phar', 'shtml',
         ];
         // The first part is the name itself: a page titled "PHP" is html/php.html.

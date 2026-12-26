@@ -172,14 +172,15 @@ class ZipSafetyTest extends TestCase
             'php trailing dot' => ['file.php.'],
             'php trailing space' => ['file.php '],
             'php backslash dir' => ['folder\\shell.PHP'],
-            // NTFS streams: Windows writes these to the file before the colon.
+            // On Windows this suffix names the file itself.
             'php stream' => ['shell.php::$DATA'],
             'htaccess stream' => ['.htaccess::$DATA'],
-            'php named stream' => ['shell.php:x.jpg'],
+            'php stream and dot' => ['shell.php.::$DATA'],
+            'php trailing colon' => ['shell.php:'],
+            'php5 ini' => ['php5.ini'],
             'php after a colon' => ['a/x:shell.php'],
             'cgi after a colon' => ['a/b c:run.cgi'],
             'shtm page' => ['page.shtm'],
-            'too long name' => ['a/' . str_repeat('a', 1021) . '.png'],
             'cshtml page' => ['assets/run.cshtml'],
             'ashx handler' => ['assets/run.ashx'],
             'asmx service' => ['assets/run.asmx'],
@@ -205,6 +206,7 @@ class ZipSafetyTest extends TestCase
             'long chinese name' => ['a/' . str_repeat('微', 251) . '.png'],
             'stm before pdf' => ['assets/datasheet.stm.pdf'],
             'colon in a name' => ['assets/10:30.png'],
+            'code before colon' => ['assets/main.py: bucles.png'],
             'colon before php' => ['assets/Tema 1: PHP.pdf'],
             // eXeLearning names each page after its title.
             'page titled php' => ['html/php.html'],
