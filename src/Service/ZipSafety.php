@@ -78,8 +78,16 @@ final class ZipSafety
         $normalized = str_replace('\\', '/', $name);
         $slash = strrpos($normalized, '/');
         $basename = $slash === false ? $normalized : substr($normalized, $slash + 1);
-        // On Windows "shell.php::$DATA" is the file shell.php: compare what goes before the colon.
-        $lower = strtolower(explode(':', $basename)[0]);
+        // On Windows "shell.php::$DATA" is the file shell.php; elsewhere "x:shell.php" ends in .php. Check each part.
+        if (strpos($basename, ':') !== false) {
+            foreach (explode(':', $basename) as $part) {
+                if (self::isForbiddenEntry($part)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        $lower = strtolower($basename);
         // Strip trailing dots/whitespace that some servers ignore.
         $stripped = rtrim($lower, " \t\n\r\0\x0B.");
 
@@ -98,7 +106,7 @@ final class ZipSafety
         // PHP-capable extensions are dangerous in any position of the name.
         $phpFamily = [
             'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'pht', 'phtm', 'phtml', 'phps', 'phpt',
-            'phar', 'shtml',
+            'phar', 'shtml', 'shtm', 'stm',
         ];
         foreach (explode('.', $stripped) as $part) {
             if (in_array(trim($part), $phpFamily, true)) {
@@ -109,7 +117,7 @@ final class ZipSafety
         // Other server-executable extensions are matched as the final extension only.
         $finalExtensions = array_merge(
             $phpFamily,
-            ['cgi', 'fcgi', 'pl', 'py', 'asp', 'aspx', 'ashx', 'asmx', 'jsp', 'jspx', 'shtm', 'stm']
+            ['cgi', 'fcgi', 'pl', 'py', 'asp', 'aspx', 'ashx', 'asmx', 'jsp', 'jspx']
         );
         $dot = strrpos($stripped, '.');
         if ($dot !== false) {
