@@ -306,6 +306,16 @@ class Module extends AbstractModule
             [$this, 'handleMediaCreate']
         );
 
+        // Omeka creates the media uploaded with an item inside the request of
+        // the item, so for them it only triggers the event of the item.
+        foreach (['api.create.post', 'api.update.post'] as $event) {
+            $sharedEventManager->attach(
+                'Omeka\Api\Adapter\ItemAdapter',
+                $event,
+                [$this, 'handleItemSave']
+            );
+        }
+
         // Clean up extracted content when a media is removed. This is the
         // Doctrine lifecycle event, not an api.delete.* one, for the same
         // reason Omeka's own core Module attaches deleteMediaFiles() here:
@@ -697,16 +707,40 @@ JS
      */
     public function handleMediaCreate(Event $event)
     {
+        $this->processMedia($event->getParam('response')->getContent()->getId());
+    }
+
+    /**
+     * Process the eXeLearning files uploaded with an item.
+     *
+     * @param Event $event
+     */
+    public function handleItemSave(Event $event)
+    {
+        foreach ($event->getParam('response')->getContent()->getMedia() as $media) {
+            $data = (array) $media->getData();
+            if ($media->getRenderer() === 'exelearning_renderer'
+                && empty($data['exelearning_processed'])
+                && empty($data['exelearning_process_error'])
+            ) {
+                $this->processMedia($media->getId());
+            }
+        }
+    }
+
+    /**
+     * Process the file of a new media, if it is an eXeLearning one.
+     *
+     * @param int $mediaId
+     */
+    protected function processMedia(int $mediaId): void
+    {
         $services = $this->getServiceLocator();
         $logger = $services->get('Omeka\Logger');
 
-        $response = $event->getParam('response');
-        $entity = $response->getContent();
-
-        // The api.create.post event provides an Entity, not a Representation.
+        // The api.*.post events provide an Entity, not a Representation.
         // Convert to Representation via API read for consistent method calls.
-        $mediaId = $entity->getId();
-        $logger->info(sprintf('ExeLearning: handleMediaCreate called for media %d', $mediaId));
+        $logger->info(sprintf('ExeLearning: processMedia called for media %d', $mediaId));
 
         try {
             $media = $services->get('Omeka\ApiManager')

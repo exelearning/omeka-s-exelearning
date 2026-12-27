@@ -13,6 +13,7 @@ use ExeLearningTest\Doubles\FakeConfigController;
 use ExeLearningTest\Doubles\FakeElpFileService;
 use ExeLearningTest\Doubles\FakeHttpRequest;
 use ExeLearningTest\Doubles\FakeItem;
+use ExeLearningTest\Doubles\FakeItemEntity;
 use ExeLearningTest\Doubles\FakeMediaEntity;
 use ExeLearningTest\Doubles\FakeSourceOnlyEntity;
 use ExeLearningTest\Doubles\RecordingSettings;
@@ -448,6 +449,8 @@ class ModuleTest extends TestCase
         $this->assertSame([
             'Omeka\Api\Adapter\MediaAdapter::api.hydrate.post',
             'Omeka\Api\Adapter\MediaAdapter::api.create.post',
+            'Omeka\Api\Adapter\ItemAdapter::api.create.post',
+            'Omeka\Api\Adapter\ItemAdapter::api.update.post',
             'Omeka\Entity\Media::entity.remove.post',
             'Omeka\Controller\Admin\Media::view.show.after',
             '*::view.layout',
@@ -968,6 +971,34 @@ class ModuleTest extends TestCase
         ]));
 
         $module->handleMediaCreate($this->createEvent($media, 12));
+
+        $this->assertSame(1, $elp->processCalls);
+    }
+
+    /**
+     * Media uploaded with an item, as the item form does, do not trigger their own create event.
+     */
+    public function testHandleItemSaveProcessesTheNewPackagesOfTheItem(): void
+    {
+        $elp = new FakeElpFileService(null, false, false, false);
+        $module = new TestableModule(new TestServiceLocator([
+            'Omeka\Logger' => new Logger(),
+            'Omeka\ApiManager' => new FakeApiManager($this->makeMedia('course.elpx', 12)),
+            ElpFileService::class => $elp,
+        ]));
+
+        $package = function (int $id, $data): FakeMediaEntity {
+            $media = new FakeMediaEntity('course.elpx', $id, $data);
+            $media->setRenderer('exelearning_renderer');
+            return $media;
+        };
+        $item = new FakeItemEntity([
+            $package(1, null),
+            $package(2, ['exelearning_processed' => '1']),
+            $package(3, ['exelearning_process_error' => 'broken']),
+            new FakeMediaEntity('photo.png', 4),
+        ]);
+        $module->handleItemSave(new Event('api.create.post', null, ['response' => new FakeApiResponse($item)]));
 
         $this->assertSame(1, $elp->processCalls);
     }
