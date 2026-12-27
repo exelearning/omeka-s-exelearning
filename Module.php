@@ -60,6 +60,11 @@ class Module extends AbstractModule
     ];
 
     /**
+     * Media entities of eXeLearning files created by the current request.
+     */
+    private ?\WeakMap $newPackages = null;
+
+    /**
      * Retrieve the configuration array.
      *
      * @return array
@@ -627,6 +632,12 @@ JS
                 $entity->setRenderer('exelearning_renderer');
             }
 
+            $request = $event->getParam('request');
+            if ($request && $request->getOperation() === Request::CREATE) {
+                $this->newPackages ??= new \WeakMap();
+                $this->newPackages[$entity] = true;
+            }
+
             // Saving the media is the retry. A failed extraction is remembered
             // so the admin view stops reattempting it on every render, which
             // would otherwise make the marker permanent; clearing it here gives
@@ -637,7 +648,6 @@ JS
             $this->clearProcessingError($entity);
 
             // Persist custom eXeLearning media settings from admin edit form.
-            $request = $event->getParam('request');
             if ($request && method_exists($request, 'getContent')) {
                 $content = $request->getContent();
                 if (is_array($content) && array_key_exists('exelearning_teacher_mode_visible', $content)) {
@@ -707,22 +717,27 @@ JS
      */
     public function handleMediaCreate(Event $event)
     {
-        $this->processMedia($event->getParam('response')->getContent()->getId());
+        $mediaId = $event->getParam('response')->getContent()->getId();
+        // A request with flushEntityManager => false has not saved it yet.
+        if ($mediaId) {
+            $this->processMedia($mediaId);
+        }
     }
 
     /**
      * Process the eXeLearning files uploaded with an item.
+     *
+     * Only those of this request: older ones, which can be many in a batch
+     * edit, wait for the admin view of the media.
      *
      * @param Event $event
      */
     public function handleItemSave(Event $event)
     {
         foreach ($event->getParam('response')->getContent()->getMedia() as $media) {
-            $data = (array) $media->getData();
-            if ($media->getRenderer() === 'exelearning_renderer'
-                && empty($data['exelearning_processed'])
-                && empty($data['exelearning_process_error'])
-            ) {
+            // Without an id, a request with flushEntityManager => false has not saved it yet.
+            if (isset($this->newPackages[$media]) && $media->getId()) {
+                unset($this->newPackages[$media]);
                 $this->processMedia($media->getId());
             }
         }

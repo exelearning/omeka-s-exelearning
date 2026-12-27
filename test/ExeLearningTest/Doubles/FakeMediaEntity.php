@@ -19,19 +19,19 @@ class FakeMediaEntity
     public $data;
 
     private string $filename;
-    private int $id;
+    private ?int $id;
 
     /**
      * @param mixed $data
      */
-    public function __construct(string $filename, int $id = 1, $data = [])
+    public function __construct(string $filename, ?int $id = 1, $data = [])
     {
         $this->filename = $filename;
         $this->id = $id;
         $this->data = $data;
     }
 
-    public function getId(): int
+    public function getId(): ?int
     {
         return $this->id;
     }
@@ -39,11 +39,6 @@ class FakeMediaEntity
     public function getFilename(): ?string
     {
         return $this->filename === '' ? null : $this->filename;
-    }
-
-    public function getRenderer(): ?string
-    {
-        return $this->renderer;
     }
 
     public function setRenderer(string $renderer): void

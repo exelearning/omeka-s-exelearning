@@ -978,7 +978,7 @@ class ModuleTest extends TestCase
     /**
      * Media uploaded with an item, as the item form does, do not trigger their own create event.
      */
-    public function testHandleItemSaveProcessesTheNewPackagesOfTheItem(): void
+    public function testHandleItemSaveProcessesOnlyThePackagesOfTheRequest(): void
     {
         $elp = new FakeElpFileService(null, false, false, false);
         $module = new TestableModule(new TestServiceLocator([
@@ -986,21 +986,38 @@ class ModuleTest extends TestCase
             'Omeka\ApiManager' => new FakeApiManager($this->makeMedia('course.elpx', 12)),
             ElpFileService::class => $elp,
         ]));
-
-        $package = function (int $id, $data): FakeMediaEntity {
-            $media = new FakeMediaEntity('course.elpx', $id, $data);
-            $media->setRenderer('exelearning_renderer');
+        $hydrate = function (FakeMediaEntity $media, string $operation) use ($module): FakeMediaEntity {
+            $module->handleMediaHydrate(new Event('api.hydrate.post', null, [
+                'entity' => $media,
+                'request' => new FakeApiRequest([], $operation),
+            ]));
             return $media;
         };
-        $item = new FakeItemEntity([
-            $package(1, null),
-            $package(2, ['exelearning_processed' => '1']),
-            $package(3, ['exelearning_process_error' => 'broken']),
-            new FakeMediaEntity('photo.png', 4),
-        ]);
-        $module->handleItemSave(new Event('api.create.post', null, ['response' => new FakeApiResponse($item)]));
+        $save = function (FakeMediaEntity ...$media) use ($module, $elp): int {
+            $before = $elp->processCalls;
+            $response = new FakeApiResponse(new FakeItemEntity($media));
+            $module->handleItemSave(new Event('api.update.post', null, ['response' => $response]));
+            return $elp->processCalls - $before;
+        };
 
-        $this->assertSame(1, $elp->processCalls);
+        $new = $hydrate(new FakeMediaEntity('course.elpx', 1), Request::CREATE);
+        $old = $hydrate(new FakeMediaEntity('course.elpx', 2), Request::UPDATE);
+        $image = $hydrate(new FakeMediaEntity('photo.png', 3), Request::CREATE);
+        $this->assertSame(1, $save($new, $old, $image));
+        // Not again when the item is saved later in the same process.
+        $this->assertSame(0, $save($new, $old, $image));
+
+        // With flushEntityManager => false, the media has no id yet and nothing may be written.
+        $this->assertSame(0, $save($hydrate(new FakeMediaEntity('course.elpx', null), Request::CREATE)));
+    }
+
+    public function testHandleMediaCreateWaitsForAMediaWithoutId(): void
+    {
+        $module = new TestableModule(new TestServiceLocator(['Omeka\Logger' => $logger = new Logger()]));
+
+        $module->handleMediaCreate($this->createEvent(null, null));
+
+        $this->assertSame([], $logger->getMessages());
     }
 
     public function testHandleMediaCreateSkipsNonExeLearningMedia(): void
@@ -1310,7 +1327,7 @@ class ModuleTest extends TestCase
     /**
      * @param object|null $media
      */
-    private function createEvent($media, int $mediaId): Event
+    private function createEvent($media, ?int $mediaId): Event
     {
         return new Event('api.create.post', null, [
             'response' => new FakeApiResponse(new FakeMediaEntity('x', $mediaId)),
