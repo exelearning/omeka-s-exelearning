@@ -14,7 +14,7 @@ use ZipArchive;
  * PHP guesses the type of a ZIP from the files inside. A small package with an
  * office document is `application/octet-stream` to it, which Omeka refuses and
  * this module must not allow for the whole site (see Module::WHITELIST_ADDITIONS).
- * Omeka's validator still decides, with the type corrected.
+ * If Omeka refuses it, its validator decides again with the type corrected.
  */
 class ElpxValidator extends Validator
 {
@@ -27,7 +27,10 @@ class ElpxValidator extends Validator
 
     public function validate(TempFile $tempFile, ?ErrorStore $errorStore = null)
     {
-        if ($tempFile->getExtension() === 'elpx' && $this->isPackage($tempFile->getTempPath())) {
+        if ($tempFile->getExtension() === 'elpx'
+            && !$this->validator->validate($tempFile)
+            && $this->isPackage($tempFile->getTempPath())
+        ) {
             // TempFile guesses its type once, keeps it for the media, and has no setter.
             (function (): void {
                 $this->mediaType = 'application/zip';
@@ -47,7 +50,7 @@ class ElpxValidator extends Validator
         if ($zip->open($path, ZipArchive::RDONLY) !== true) {
             return false;
         }
-        $found = $zip->locateName('content.xml') !== false;
+        $found = ElpFileService::hasPackageEntry($zip);
         $zip->close();
 
         return $found;

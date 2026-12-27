@@ -43,8 +43,19 @@ class ElpxValidatorTest extends TestCase
         $this->assertNotSame('application/zip', (new TempFile(self::PACKAGE, 'a.elpx'))->getMediaType());
 
         $this->assertSame([true, 'application/zip'], $this->validate(self::PACKAGE, 'Mi curso.ELPX'));
+        // The guess stays when the site accepts it.
+        $guess = (new TempFile(self::PACKAGE, 'a.elpx'))->getMediaType();
+        $this->assertSame([true, $guess], $this->validate(self::PACKAGE, 'a.elpx', [$guess]));
         // The site still decides if it takes ZIP files.
         $this->assertSame([false, 'application/zip'], $this->validate(self::PACKAGE, 'a.elpx', ['image/png']));
+    }
+
+    public function testAPackageIsWhatTheModuleProcesses(): void
+    {
+        $contents = file_get_contents(self::PACKAGE);
+        $onlyIndex = $this->file(str_replace('content.xml', 'another.xml', $contents));
+
+        $this->assertSame([true, 'application/zip'], $this->validate($onlyIndex, 'a.elpx'));
     }
 
     public function testAnyOtherFileIsLeftToOmeka(): void
@@ -55,7 +66,7 @@ class ElpxValidatorTest extends TestCase
             'not a ZIP' => [$this->file("\x7fELF" . str_repeat("\0", 60)), 'a.elpx'],
             'a ZIP at the end of an image' => [$this->file('GIF89a' . $contents), 'a.elpx'],
             'broken ZIP' => [$this->file(substr($contents, 0, 900)), 'a.elpx'],
-            'no content.xml' => [$this->file(str_replace('content.xml', 'another.xml', $contents)), 'a.elpx'],
+            'no content.xml' => [$this->file(str_replace(['content.xml', 'index.html'], ['another.xml', 'other.html'], $contents)), 'a.elpx'],
             'empty' => [$this->file(''), 'a.elpx'],
         ];
         foreach ($files as $what => [$path, $name]) {
